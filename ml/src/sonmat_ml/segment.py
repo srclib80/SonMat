@@ -42,6 +42,8 @@ class SegResult:
     cutout: Image.Image | None  # 물고기 영역으로 잘라낸 RGBA
     quality: float = 0.0  # SAM 예측 IoU
     reason: str | None = None  # 실패 사유 (None이면 성공)
+    code: str | None = None  # 실패 코드: not_found / low_quality / edge_cut
+    edges: tuple[str, ...] = ()  # edge_cut 일 때 마스크가 닿은 변 (left/right/top/bottom)
 
     @property
     def ok(self) -> bool:
@@ -92,16 +94,17 @@ class FishSegmenter:
         image = ImageOps.exif_transpose(image).convert("RGB")
         box, score = self.detect(image, prompt)
         if box is None:
-            return SegResult(None, 0.0, None, None, reason="물고기를 찾지 못함")
+            return SegResult(None, 0.0, None, None, reason="물고기를 찾지 못함", code="not_found")
         raw, quality = self.mask_from_box(image, box)
         if quality < MIN_MASK_QUALITY or not raw.any():
             # 앱에서는 "물고기 전체가 보이도록 옆에서 다시 찍어주세요" 안내로 이어진다
-            return SegResult(box, score, None, None, quality, reason=f"마스크 품질 낮음 ({quality:.2f})")
+            return SegResult(box, score, None, None, quality, reason=f"마스크 품질 낮음 ({quality:.2f})", code="low_quality")
         mask = clean_mask(raw)
         contact = edge_contact(mask)
         if contact > MAX_EDGE_CONTACT:
             # 꼬리·머리가 프레임 밖으로 나가 있으면 수조에서 잘린 물고기가 된다
-            return SegResult(box, score, mask, None, quality, reason=f"사진 테두리에서 잘림 ({contact:.1%})")
+            return SegResult(box, score, mask, None, quality, reason=f"사진 테두리에서 잘림 ({contact:.1%})",
+                             code="edge_cut", edges=touched_edges(mask))
         return SegResult(box, score, mask, make_cutout(image, mask), quality)
 
 
@@ -113,6 +116,16 @@ def edge_contact(mask: np.ndarray, band: int = 2) -> float:
     left = mask[:, :band].any(1).sum()
     right = mask[:, -band:].any(1).sum()
     return float(top + bottom + left + right) / float(h + w)
+
+
+def touched_edges(mask: np.ndarray, band: int = 2, min_px: int = 8) -> tuple[str, ...]:
+    """마스크가 닿은 사진 변 이름."""
+    out = []
+    if mask[:, :band].any(1).sum() >= min_px: out.append("left")
+    if mask[:, -band:].any(1).sum() >= min_px: out.append("right")
+    if mask[:band].any(0).sum() >= min_px: out.append("top")
+    if mask[-band:].any(0).sum() >= min_px: out.append("bottom")
+    return tuple(out)
 
 
 def clean_mask(mask: np.ndarray) -> np.ndarray:

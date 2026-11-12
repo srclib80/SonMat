@@ -27,3 +27,19 @@ uv run python -m sonmat_ml.segment data/samples/*.jpg -o outputs/seg
 - 데이터셋 조사: [docs/datasets.md](docs/datasets.md)
 - `ml/data`, `ml/checkpoints`, `ml/outputs`는 git에 올리지 않는다 (S3 `sonmat-dataset` 버킷 사용)
 - 테스트 샘플 받기: `uv run python scripts/fetch_samples.py` (Wikimedia Commons, 출처는 `data/samples/CREDITS.json`에 기록)
+
+## 추론 서버 (PoC: 앱 ↔ PC GPU 직접 연결)
+
+사진 한 장 → 어종 추정(SigLIP2 제로샷) + 영역 분리 + 꼬리·잘림 검사 → 수조용 컷아웃 PNG.
+
+```bash
+# ml/.env 에 SONMAT_TOKEN=<임의의 긴 문자열> (git 제외)
+set -a && . ./.env && set +a
+uv run uvicorn sonmat_ml.server:app --host 127.0.0.1 --port 8700
+# 폰에서 접속하려면 임시 공개 주소 (재시작할 때마다 주소가 바뀜)
+cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8700
+```
+
+- `POST /v1/catches` (multipart `image`, 헤더 `X-SonMat-Token`) → `status: ok | retake`
+- 다시 찍기 사유: `not_found`, `low_quality`, `edge_cut`(사진 밖으로 잘림), `too_small`, `tail_missing`
+- 분류 정확도 측정: `uv run python scripts/eval_classify.py --per-species 100`
