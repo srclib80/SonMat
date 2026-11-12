@@ -148,17 +148,19 @@ namespace SonMat.App
         void ApplySafeArea()
         {
             // 노치 등 화면 가림 영역만큼 좌우 여백 (가로 화면). 데스크톱에서는 safeArea 값이 믿을 수 없어 쓰지 않는다.
-            if (!Application.isMobilePlatform) return;
+            if (!Application.isMobilePlatform && !AppConfig.HasFlag("-forceSafeArea")) return;
             var safe = Screen.safeArea;
-            if (safe == lastSafe || safe.width <= 0 || safe.height <= 0 || root.layout.height <= 0 || Screen.height <= 0) return;
+            if (safe == lastSafe || safe.width <= 0 || safe.height <= 0 || Screen.height <= 0) return;
             lastSafe = safe;
-            float k = root.layout.height / Screen.height;
+            // 패널은 높이 390 기준으로 맞춘다 (match=1). 첫 프레임엔 root.layout 이 NaN 이라 쓰지 않는다.
+            float k = 390f / Screen.height;
             float l = Mathf.Clamp(safe.xMin * k, 0, 60), r = Mathf.Clamp((Screen.width - safe.xMax) * k, 0, 60);
             float b = Mathf.Clamp(safe.yMin * k, 0, 48), t = Mathf.Clamp((Screen.height - safe.yMax) * k, 0, 48);
             layer.style.left = overlay.style.left = l;
             layer.style.right = overlay.style.right = r;
             layer.style.top = overlay.style.top = t;
             layer.style.bottom = overlay.style.bottom = b;
+            if (AppConfig.HasFlag("-testDump")) Debug.Log($"[SonMat.ui] safe={safe} screen={Screen.width}x{Screen.height} root={root.layout} l={l} r={r} t={t} b={b}");
         }
 
         void Back()
