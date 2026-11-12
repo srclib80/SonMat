@@ -17,6 +17,7 @@ client/[Tt]emp/
 client/[Oo]bj/
 client/[Bb]uild/
 client/[Bb]uilds/
+client/.utmp/
 client/[Ll]ogs/
 client/[Uu]ser[Ss]ettings/
 client/[Mm]emoryCaptures/
