@@ -35,3 +35,5 @@ docker compose -f infra/local/docker-compose.yml down   # 중지 (데이터 유�
 - Git LFS: 클론 후 `git lfs install` (3D 모델·텍스처·ONNX 모델은 LFS로 관리)
 - Docker Engine + Compose
 - 데이터셋·학습 체크포인트는 git에 올리지 않고 S3 버킷(`sonmat-dataset`)에 둔다
+
+진행 기록: [docs/PROGRESS.md](docs/PROGRESS.md)
