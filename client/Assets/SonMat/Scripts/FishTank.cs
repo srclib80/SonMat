@@ -36,6 +36,15 @@ namespace SonMat.Tank
         readonly List<Vector3> rockSpots = new();
         Camera cam;
         Shader fishShader;
+        Transform fishRoot;
+        readonly List<FishInfo> fishes = new();
+
+        public static FishTank Instance { get; private set; }
+        public bool IsReady { get; private set; }
+        public int FishCount => fishes.Count;
+        public IReadOnlyList<FishInfo> Fishes => fishes;
+
+        void Awake() => Instance = this;
 
         void Start()
         {
@@ -47,7 +56,10 @@ namespace SonMat.Tank
             fishShader = LoadShader("SonMat/FishUnlit");
             SetupCamera();
             BuildEnvironment();
+            fishRoot = new GameObject("Fish").transform;
+            fishRoot.SetParent(transform, false);
             SpawnFish();
+            IsReady = true;
         }
 
         void LateUpdate() => FitCamera();
@@ -206,9 +218,7 @@ namespace SonMat.Tank
         {
             var catalog = FishCatalog.Load();
             if (catalog.fish.Length == 0) return;
-
-            var root = new GameObject("Fish").transform;
-            root.SetParent(transform, false);
+            var root = fishRoot;
 
             // 넙치형은 바닥에서 서로 겹치지 않도록 x 위치를 미리 나눠 둔다
             int flatCount = 0, flatIndex = 0;
@@ -259,7 +269,7 @@ namespace SonMat.Tank
             }
         }
 
-        void SpawnOne(Transform parent, FishEntry entry, Texture2D tex, Archetype archetype, float scale, Vector3 pos, string school)
+        GameObject SpawnOne(Transform parent, FishEntry entry, Texture2D tex, Archetype archetype, float scale, Vector3 pos, string school)
         {
             var go = new GameObject($"{entry.species}_{entry.id}");
             go.transform.SetParent(parent, false);
@@ -273,6 +283,61 @@ namespace SonMat.Tank
             brain.schoolId = school;
             brain.Init(this);
             ApplyDepthFog(body, pos.z);
+
+            var info = go.AddComponent<FishInfo>();
+            info.species = entry.species;
+            info.nameKo = FishInfo.NameKo(entry.species);
+            info.lengthCm = entry.lengthCm * scale;
+            info.caughtByUser = false;
+            fishes.Add(info);
+            return go;
+        }
+
+        // ---------------- 앱에서 호출 ----------------
+
+        /// <summary>사용자가 잡은 물고기를 수조에 넣는다. 화면 밖(왼쪽/오른쪽)에서 헤엄쳐 들어온다.</summary>
+        public FishInfo AddCaughtFish(string id, Texture2D tex, string species, string archetypeName, float lengthCm, float aspect, string dateText)
+        {
+            var archetype = ArchetypeUtil.Parse(archetypeName);
+            var entry = new FishEntry { id = id, species = species, archetype = archetypeName, lengthCm = lengthCm, aspect = aspect };
+            float L = lengthCm * 0.1f * fishScale;
+            Vector3 p = archetype switch
+            {
+                Archetype.Flatfish => FloorPoint(Random.Range(SwimMin.x * 0.6f, SwimMax.x * 0.6f), Random.Range(1.2f, 2.6f), L),
+                Archetype.Rockfish when rockSpots.Count > 0 => rockSpots[rockfishCount++ % rockSpots.Count],
+                _ => RandomSwimPoint(L, 0.35f, 0.75f),
+            };
+            string school = archetype == Archetype.Fusiform && species == "godeungeo" ? "school_godeungeo" : null;
+            var go = SpawnOne(fishRoot, entry, tex, archetype, 1f, p, school);
+            var info = go.GetComponent<FishInfo>();
+            info.caughtByUser = true;
+            info.dateText = dateText;
+            info.catchId = id;
+            return info;
+        }
+
+        /// <summary>화면 좌표에 있는 물고기 (가장 앞쪽). 없으면 null.</summary>
+        public FishInfo PickAt(Vector2 screenPos)
+        {
+            if (cam == null) return null;
+            FishInfo best = null;
+            float bestZ = float.MaxValue;
+            foreach (var f in fishes)
+            {
+                if (f == null) continue;
+                var r = f.GetComponent<Renderer>() ?? f.GetComponentInChildren<Renderer>();
+                if (r == null) continue;
+                var b = r.bounds;
+                Vector3 c = cam.WorldToScreenPoint(b.center);
+                if (c.z <= 0) continue;
+                Vector3 e = cam.WorldToScreenPoint(b.center + new Vector3(b.extents.x, b.extents.y, 0f));
+                float hx = Mathf.Abs(e.x - c.x) * 0.85f + 12f, hy = Mathf.Abs(e.y - c.y) * 0.85f + 12f;
+                if (Mathf.Abs(screenPos.x - c.x) <= hx && Mathf.Abs(screenPos.y - c.y) <= hy && c.z < bestZ)
+                {
+                    best = f; bestZ = c.z;
+                }
+            }
+            return best;
         }
 
         // ---------------- FishBrain용 질의 ----------------

@@ -38,3 +38,23 @@ uv run python scripts/prepare_tank_assets.py --dst /mnt/c/dev/SonMat/client/Asse
   -projectPath 'C:\dev\SonMat\client' -executeMethod SonMat.Tank.EditorTools.BuildTools.BuildWindows
 ./Builds/Windows/SonMat.exe -screen-fullscreen 0 -screenshot 'C:\dev\shots\tank' -shotTimes 3,6,9
 ```
+
+## 앱 화면 (시안 5종)
+
+수조 → 촬영(카메라·앨범) → 처리 중 → 결과 확인(어종·길이 수정) / 다시 찍기 → 수조에 추가.
+코드: `Assets/SonMat/Scripts/App/` (UI Toolkit 을 런타임에 코드로 구성, 기준 844×390 가로).
+잡은 물고기는 기기 안 `persistentDataPath/catches/` 에 저장되어 다시 켜도 남는다.
+
+서버 주소·토큰: `Assets/SonMat/Resources/server_config.json` (git 제외) 이 빌드 기본값,
+앱의 목록 → 서버 설정에서 바꿀 수 있다. 형식: `{"serverUrl": "https://….trycloudflare.com", "token": "…"}`
+
+PC 자동 확인 인자 (Windows 빌드):
+
+```
+SonMat.exe -serverUrl http://127.0.0.1:8700 -serverToken <토큰> -testImage C:\path\fish.jpg -testFlow -testAutoAdd \
+           -screenshot C:\tmp\flow -shotTimes 2.5,4.4,5.4,8.5
+SonMat.exe -testScreen camera|list|settings|info   # 개별 화면
+-testReset  저장된 내 물고기 지우기 / -testDump  UI 레이아웃 로그
+```
+
+아직 안 된 것: AR 길이 측정(지금은 어종 평균 길이 + 수동 수정), 플래시 제어.

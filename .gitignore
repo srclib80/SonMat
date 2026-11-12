@@ -79,3 +79,5 @@ ml/checkpoints/
 ml/outputs/
 wandb/
 mlruns/
+client/Assets/SonMat/Resources/server_config.json
+client/Assets/SonMat/Resources/server_config.json.meta

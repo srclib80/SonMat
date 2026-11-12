@@ -33,13 +33,14 @@ namespace SonMat.Tank.EditorTools
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.Android.forceInternetPermission = true; // 추론 서버 통신
             Build(BuildTarget.Android, "Builds/Android/SonMat.apk");
         }
 
         static void Build(BuildTarget target, string output)
         {
             EnsureScene();
-            PlayerSettings.productName = "SonMat";
+            PlayerSettings.productName = target == BuildTarget.Android ? "손맛" : "SonMat"; // 폰 홈 화면 앱 이름
             PlayerSettings.companyName = "SonMat";
             PlayerSettings.defaultIsNativeResolution = false;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
