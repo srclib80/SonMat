@@ -43,7 +43,8 @@ namespace SonMat.Tank.EditorTools
             PlayerSettings.productName = target == BuildTarget.Android ? "손맛" : "SonMat"; // 폰 홈 화면 앱 이름
             PlayerSettings.companyName = "SonMat";
             PlayerSettings.defaultIsNativeResolution = false;
-            PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            // Windows 는 창 모드(자동 캡처용), 폰은 시스템 바를 숨긴 전체 화면
+            PlayerSettings.fullScreenMode = target == BuildTarget.Android ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             PlayerSettings.defaultScreenWidth = 1600;
             PlayerSettings.defaultScreenHeight = 900;
 

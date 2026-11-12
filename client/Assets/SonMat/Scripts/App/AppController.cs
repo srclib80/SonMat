@@ -72,6 +72,7 @@ namespace SonMat.App
 
         void Start()
         {
+            if (Application.isMobilePlatform) Screen.fullScreen = true; // 내비게이션 바가 버튼을 가리지 않게
             Ui.LoadFonts();
             var settings = ScriptableObject.CreateInstance<PanelSettings>();
             settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
@@ -153,8 +154,11 @@ namespace SonMat.App
             lastSafe = safe;
             float k = root.layout.height / Screen.height;
             float l = Mathf.Clamp(safe.xMin * k, 0, 60), r = Mathf.Clamp((Screen.width - safe.xMax) * k, 0, 60);
+            float b = Mathf.Clamp(safe.yMin * k, 0, 48), t = Mathf.Clamp((Screen.height - safe.yMax) * k, 0, 48);
             layer.style.left = overlay.style.left = l;
             layer.style.right = overlay.style.right = r;
+            layer.style.top = overlay.style.top = t;
+            layer.style.bottom = overlay.style.bottom = b;
         }
 
         void Back()
