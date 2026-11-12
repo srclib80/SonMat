@@ -308,6 +308,22 @@ namespace SonMat.Tank
         }
 
         /// <summary>수조 경계에 가까울수록 커지는 안쪽 방향 벡터.</summary>
+        /// <summary>목표 지점이 놓일 수 있는 안쪽 영역 (벽 회피 구역 바깥).</summary>
+        public Vector3 TargetMin(float bodyLength) =>
+            new(SwimMin.x + bodyLength * 1.6f, FloorY + bodyLength * 1.0f + 0.4f, SwimMin.z + bodyLength * 0.7f);
+
+        public Vector3 TargetMax(float bodyLength) =>
+            new(SwimMax.x - bodyLength * 1.6f, SwimMax.y - bodyLength * 0.8f, SwimMax.z - bodyLength * 0.7f);
+
+        public Vector3 ClampTarget(Vector3 p, float bodyLength)
+        {
+            Vector3 lo = TargetMin(bodyLength), hi = TargetMax(bodyLength);
+            return new Vector3(
+                lo.x < hi.x ? Mathf.Clamp(p.x, lo.x, hi.x) : 0f,
+                lo.y < hi.y ? Mathf.Clamp(p.y, lo.y, hi.y) : (lo.y + hi.y) * 0.5f,
+                lo.z < hi.z ? Mathf.Clamp(p.z, lo.z, hi.z) : size.z * 0.5f);
+        }
+
         public Vector3 BoundsAvoidance(Vector3 p, float bodyLength)
         {
             float margin = bodyLength * 1.2f;

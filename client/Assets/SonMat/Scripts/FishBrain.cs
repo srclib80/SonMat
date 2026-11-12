@@ -38,6 +38,10 @@ namespace SonMat.Tank
         float flatfishRestTimer;
         bool flatfishGliding;
         float baseScaleX = 1f; // 넙치형 좌우 반전용 원래 x 스케일
+        // 멈춤 감시: 정지 유영이 아닌데 일정 시간 거의 못 움직이면 목표를 새로 고른다
+        const float StuckCheckInterval = 3f;
+        float stuckTimer;
+        Vector3 stuckCheckPos;
 
         static readonly List<FishBrain> All = new();
         static readonly Dictionary<string, Vector3> SchoolTargets = new();
@@ -70,7 +74,7 @@ namespace SonMat.Tank
                     body.tailAmplitude = 0.07f;
                     body.headAmplitude = 0.02f;
                     body.wavesPerBody = 1.4f;
-                    flatfishRestTimer = Random.Range(3f, 8f);
+                    flatfishRestTimer = Random.Range(2f, 6f);
                     break;
             }
             PickTarget();
@@ -101,6 +105,7 @@ namespace SonMat.Tank
             velocity = Vector3.MoveTowards(velocity, desired, acceleration * L * dt);
             transform.position += velocity * dt;
             transform.position = tank.ClampInside(transform.position, L * 0.3f);
+            CheckStuck(dt);
 
             UpdateOrientation(dt);
             UpdateBodyWave();
@@ -128,7 +133,7 @@ namespace SonMat.Tank
                 }
                 if (dist < 0.3f * L)
                 {
-                    dwellTimer = Random.Range(3f, 9f);
+                    dwellTimer = Random.Range(2.5f, 6f);
                     return Vector3.zero;
                 }
             }
@@ -145,12 +150,32 @@ namespace SonMat.Tank
         void PickTarget()
         {
             target = archetype == Archetype.Rockfish ? tank.RockSpotFor(this, L) : tank.RandomSwimPoint(L, 0.2f, 0.85f);
-            // 측면 뷰에서 지나치게 위아래로만 움직이지 않도록 좌우 이동 폭 확보
+            // 측면 뷰에서 지나치게 위아래로만 움직이지 않도록 좌우 이동 폭 확보.
+            // 목표는 반드시 벽 회피 구역 바깥(안쪽)에 둔다. 가장자리에 두면 벽 회피 힘과 맞서 제자리에 갇힌다.
             if (archetype != Archetype.Rockfish && Mathf.Abs(target.x - transform.position.x) < 2f * L)
             {
-                target.x = Mathf.Clamp(transform.position.x + Mathf.Sign(target.x - transform.position.x + 0.01f) * 3f * L,
-                                       tank.SwimMin.x, tank.SwimMax.x);
+                float dir = Mathf.Sign(target.x - transform.position.x + 0.01f);
+                float x = transform.position.x + dir * 3f * L;
+                if (x < tank.TargetMin(L).x || x > tank.TargetMax(L).x) x = transform.position.x - dir * 3f * L; // 반대쪽으로
+                target.x = x;
             }
+            target = tank.ClampTarget(target, L);
+            stuckTimer = 0f;
+            stuckCheckPos = transform.position;
+        }
+
+        void CheckStuck(float dt)
+        {
+            if (dwellTimer > 0f) { stuckTimer = 0f; stuckCheckPos = transform.position; return; }
+            stuckTimer += dt;
+            if (stuckTimer < StuckCheckInterval) return;
+            if ((transform.position - stuckCheckPos).magnitude < 0.3f * L)
+            {
+                if (string.IsNullOrEmpty(schoolId)) PickTarget();
+                else SchoolTargets.Remove(schoolId); // 무리 목표를 새로 정하게 함
+            }
+            stuckTimer = 0f;
+            stuckCheckPos = transform.position;
         }
 
         /// <summary>다른 물고기(같은 무리 제외)와 화면상 겹치지 않도록 밀어내는 힘.</summary>
@@ -182,7 +207,7 @@ namespace SonMat.Tank
         {
             if (!SchoolTargets.TryGetValue(schoolId, out var st) || (st - transform.position).sqrMagnitude < (1.5f * L) * (1.5f * L))
             {
-                st = tank.RandomSwimPoint(L, 0.3f, 0.9f);
+                st = tank.ClampTarget(tank.RandomSwimPoint(L, 0.3f, 0.9f), L);
                 SchoolTargets[schoolId] = st;
             }
 
@@ -242,7 +267,7 @@ namespace SonMat.Tank
                 if (dist < 0.05f * L)
                 {
                     flatfishGliding = false;
-                    flatfishRestTimer = Random.Range(6f, 14f);
+                    flatfishRestTimer = Random.Range(4f, 9f);
                 }
             }
 
