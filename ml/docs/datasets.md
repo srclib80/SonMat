@@ -39,6 +39,23 @@ PoC 대상: 감성돔, 우럭(조피볼락), 광어(넙치), 고등어, 농어 +
   - 광어: *Paralichthys olivaceus*
 - 링크: https://registry.opendata.aws/inaturalist-open-data
 
+### 실제 확인 결과 (2026-11-12, 관찰 기록 수, 등급 무관)
+
+| 어종 | CC0 / CC BY (상업 가능) | CC BY-NC (비상업) | 전체 |
+|---|---|---|---|
+| 감성돔 | 41 | 480 | 648 |
+| 우럭 | 1 | 161 | 196 |
+| 광어 | 0 | 95 | 128 |
+| 고등어 | 39 | 511 | 753 |
+| 농어 | 14 | 330 | 402 |
+
+- 상업 가능 사진은 사실상 없음 → **결정: CC BY-NC까지 받되 PoC 기술 검증용으로만 사용**
+  - 저장 위치를 `commercial/`과 `noncommercial/`로 나누고, 사진마다 라이선스·저작자를 `manifest.jsonl`에 기록
+  - **출시 모델은 AI Hub + 직접 수집 + CC0/CC BY로만 다시 학습** (NC로 학습한 가중치는 출시 앱·서버에 넣지 않음)
+- 사진 유형이 섞여 있음: 손에 들거나 바닥에 놓은 조과 사진, 수중 사진(광어는 모래 속에 숨은 사진이 많음), 배 쪽 사진, 여러 마리가 겹친 사진
+  → `scripts/curate_inat.py`로 세그멘테이션을 돌려 한 마리가 깔끔하게 잘리는 사진만 자동 선별
+- 수집: `uv run python scripts/fetch_inat.py` / 선별: `uv run python scripts/curate_inat.py`
+
 ## 3. Roboflow Universe (보조)
 
 - 감성돔(black porgy), 조피볼락(Korea rockfish), 넙치(olive flounder), 참돔, 돌돔 클래스를 가진 공개 데이터셋이 여러 개 있음 (최대 약 5,800장)
