@@ -1,0 +1,21 @@
+[project]
+name = "sonmat-ml"
+version = "0.1.0"
+description = "SonMat ML: 어종 분류, 세그멘테이션, 텍스처 생성"
+requires-python = ">=3.12"
+dependencies = [
+    "accelerate>=1.15.0",
+    "numpy>=2.5.4",
+    "opencv-python-headless>=5.0.0.93",
+    "pillow>=13.0.0",
+    "torch>=2.15.0",
+    "torchvision>=0.29.2",
+    "transformers>=5.22.2",
+]
+
+[project.scripts]
+sonmat-ml = "sonmat_ml:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
