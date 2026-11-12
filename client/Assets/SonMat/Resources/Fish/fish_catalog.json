@@ -1,0 +1,84 @@
+{
+  "fish": [
+    {
+      "id": "gamseongdom_2",
+      "species": "gamseongdom",
+      "archetype": "compressed",
+      "texture": "gamseongdom_2",
+      "lengthCm": 33,
+      "aspect": 2.0157,
+      "license": "sample",
+      "credit": "TMDSA / CC BY-SA 3.0 / https://commons.wikimedia.org/wiki/File:Black_Porgy.JPG"
+    },
+    {
+      "id": "gamseongdom_1",
+      "species": "gamseongdom",
+      "archetype": "compressed",
+      "texture": "gamseongdom_1",
+      "lengthCm": 39,
+      "aspect": 2.2022,
+      "license": "sample",
+      "credit": "TMDSA / CC BY-SA 3.0 / https://commons.wikimedia.org/wiki/File:Acanthopagrus_schlegelii.JPG"
+    },
+    {
+      "id": "ureok_2",
+      "species": "ureok",
+      "archetype": "rockfish",
+      "texture": "ureok_2",
+      "lengthCm": 34,
+      "aspect": 2.8524,
+      "license": "sample",
+      "credit": "Totti / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Sebastes_schlegelii_Muroran.jpg"
+    },
+    {
+      "id": "gwangeo_1",
+      "species": "gwangeo",
+      "archetype": "flatfish",
+      "texture": "gwangeo_1",
+      "lengthCm": 44,
+      "aspect": 2.3869,
+      "license": "sample",
+      "credit": "Totti / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Paralichthys_olivaceus_Umigatari.jpg"
+    },
+    {
+      "id": "gwangeo_2",
+      "species": "gwangeo",
+      "archetype": "flatfish",
+      "texture": "gwangeo_2",
+      "lengthCm": 51,
+      "aspect": 3.0476,
+      "license": "sample",
+      "credit": "User:Vmenkov / CC BY-SA 3.0 / https://commons.wikimedia.org/wiki/File:Paralichthys-olivaceus-Federal-Way-3583.jpg"
+    },
+    {
+      "id": "inat_42773330",
+      "species": "godeungeo",
+      "archetype": "fusiform",
+      "texture": "inat_42773330",
+      "lengthCm": 30,
+      "aspect": 5.0667,
+      "license": "commercial",
+      "credit": "no rights reserved / https://www.inaturalist.org/observations/27486534"
+    },
+    {
+      "id": "inat_27532904",
+      "species": "godeungeo",
+      "archetype": "fusiform",
+      "texture": "inat_27532904",
+      "lengthCm": 34,
+      "aspect": 3.0881,
+      "license": "commercial",
+      "credit": "(c) Bill Levine, some rights reserved (CC BY) / https://www.inaturalist.org/observations/17965390"
+    },
+    {
+      "id": "nongeo_2",
+      "species": "nongeo",
+      "archetype": "fusiform",
+      "texture": "nongeo_2",
+      "lengthCm": 58,
+      "aspect": 4.2314,
+      "license": "sample",
+      "credit": "Totti / CC BY-SA 4.0 / https://commons.wikimedia.org/wiki/File:Lateolabrax_japonicus_Iwaki.jpg"
+    }
+  ]
+}
