@@ -30,6 +30,8 @@ SEGMENTER_ID = "facebook/sam2.1-hiera-large"
 DEFAULT_PROMPT = "a fish."
 # SAM이 예측한 마스크 품질(IoU) 하한. 실측: 성공 0.9+, 실패(물고기가 화면을 꽉 채움/더미) 0.2 미만.
 MIN_MASK_QUALITY = 0.5
+# 마스크가 사진 테두리에 이만큼(가로+세로 대비 비율) 닿으면 물고기 일부가 프레임 밖으로 잘린 것으로 본다.
+MAX_EDGE_CONTACT = 0.01
 
 
 @dataclass
@@ -96,7 +98,21 @@ class FishSegmenter:
             # 앱에서는 "물고기 전체가 보이도록 옆에서 다시 찍어주세요" 안내로 이어진다
             return SegResult(box, score, None, None, quality, reason=f"마스크 품질 낮음 ({quality:.2f})")
         mask = clean_mask(raw)
+        contact = edge_contact(mask)
+        if contact > MAX_EDGE_CONTACT:
+            # 꼬리·머리가 프레임 밖으로 나가 있으면 수조에서 잘린 물고기가 된다
+            return SegResult(box, score, mask, None, quality, reason=f"사진 테두리에서 잘림 ({contact:.1%})")
         return SegResult(box, score, mask, make_cutout(image, mask), quality)
+
+
+def edge_contact(mask: np.ndarray, band: int = 2) -> float:
+    """마스크가 사진 테두리(band px)에 닿은 길이 / (가로+세로)."""
+    h, w = mask.shape
+    top = mask[:band].any(0).sum()
+    bottom = mask[-band:].any(0).sum()
+    left = mask[:, :band].any(1).sum()
+    right = mask[:, -band:].any(1).sum()
+    return float(top + bottom + left + right) / float(h + w)
 
 
 def clean_mask(mask: np.ndarray) -> np.ndarray:

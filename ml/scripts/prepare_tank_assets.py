@@ -1,121 +1,146 @@
-"""세그멘테이션 컷아웃을 Unity 수조용 텍스처로 정규화한다.
+"""Unity 수조용 물고기 텍스처를 고른 뒤 정규화해서 내보낸다.
 
-1. 알파 마스크의 주성분(PCA)으로 몸통 축을 찾아 수평으로 회전
-2. 머리가 +x(오른쪽)를 향하도록 좌우 반전
-3. 여백을 잘라내고 긴 변을 지정 크기로 맞춤
-4. Unity Resources 폴더에 PNG + fish_catalog.json 출력
+후보
+  1. 테스트 샘플 컷아웃 (outputs/seg/*_cutout.png, 출처 data/samples/CREDITS.json)
+  2. iNaturalist 선별 컷아웃 (data/inat/curation.jsonl 에서 usable 인 것)
 
-머리 방향은 아직 자동 검출(키포인트)이 없으므로 FISH 목록에 원본 기준으로 적는다.
-  head = (dx, dy) : 원본 이미지에서 몸통 중심 → 머리 방향 (y는 아래가 +)
+선택 규칙 (어종별 --per-species 마리)
+  - 꼬리가 온전하고(orient.tail_ok) 머리 방향이 자동 확정된(head_known) 것만
+  - iNaturalist는 검출 점수 ≥ 0.5, 마스크 품질 ≥ 0.9 (물고기 더미·새·비닐 등 오검출 제외. 실측 기준)
+  - 동정 합의(research) 기록 우선 (needs_id 는 다른 어종인 경우가 있음. 예: 고등어로 올라온 전갱이류)
+  - 그다음 상업 가능(CC0/CC BY) > 샘플 > 비상업(CC BY-NC), 같은 순위면 꼬리 점수 × 마스크 품질이 높은 순
+  - 비상업 사진은 PoC 확인용이며 출시 빌드에 넣지 않는다 (docs/datasets.md)
 
-    uv run python scripts/prepare_tank_assets.py
+정규화: 몸통 축 수평 + 머리 +x (sonmat_ml.orient), 긴 변 --max-side 이하.
+
+    uv run python scripts/prepare_tank_assets.py --dst /mnt/c/dev/SonMat/client/Assets/SonMat/Resources/Fish
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
 
-import numpy as np
 from PIL import Image
 
-# PoC 체형 아키타입 (프로젝트 개요 3장)
-ARCHETYPE = {
-    "gamseongdom": "compressed",  # 측편 타원형
-    "ureok": "rockfish",          # 볼락형: 정지 유영
-    "gwangeo": "flatfish",        # 넙치형: 바닥 정지
-    "godeungeo": "fusiform",      # 방추형: 군영
-    "nongeo": "fusiform",
+from sonmat_ml.orient import orient_cutout
+
+SPECIES = {
+    # 어종: (아키타입, 표시 길이 cm 범위)
+    "gamseongdom": ("compressed", (30, 42)),
+    "ureok": ("rockfish", (28, 40)),
+    "gwangeo": ("flatfish", (40, 55)),
+    "godeungeo": ("fusiform", (28, 36)),
+    "nongeo": ("fusiform", (50, 65)),
 }
-
-# (컷아웃 파일 stem, 어종, 원본 기준 머리 방향, 표시 길이 cm)
-FISH = [
-    ("gamseongdom_1", "gamseongdom", (-1, 0), 38),
-    ("gamseongdom_2", "gamseongdom", (1, 0), 32),
-    ("ureok_2", "ureok", (-1, 0), 35),
-    ("hand_2", "ureok", (-1, 0), 45),  # 북미산 볼락류(bocaccio). 볼락형 테스트용
-    ("gwangeo_1", "gwangeo", (-1, 0), 50),
-    ("gwangeo_2", "gwangeo", (-1, 0), 45),
-    ("godeungeo_1", "godeungeo", (1, 1), 33),
-    ("nongeo_1", "nongeo", (-1, 0), 55),
-    ("nongeo_2", "nongeo", (1, 0), 60),
-]
+SAMPLE_SPECIES = {  # 샘플 파일 stem 접두어 → 어종
+    "gamseongdom": "gamseongdom", "ureok": "ureok", "gwangeo": "gwangeo",
+    "godeungeo": "godeungeo", "nongeo": "nongeo",
+}
+PRIORITY = {"commercial": 0, "sample": 1, "noncommercial": 2}
+TANK_MIN_DETECT = 0.5
+TANK_MIN_QUALITY = 0.9
 
 
-def principal_angle(alpha: np.ndarray) -> float:
-    """마스크 픽셀 분포의 주축 각도(도). 이미지 좌표계(y 아래 +)."""
-    ys, xs = np.nonzero(alpha > 127)
-    pts = np.stack([xs, ys], 1).astype(np.float64)
-    pts -= pts.mean(0)
-    _, vecs = np.linalg.eigh(np.cov(pts.T))
-    vx, vy = vecs[:, -1]  # 가장 큰 고유값의 고유벡터
-    angle = math.degrees(math.atan2(vy, vx))
-    # 고유벡터는 부호가 임의라 ±180° 근처가 나올 수 있다 → 등이 위로 유지되도록 (-90, 90]로 접는다
-    if angle > 90:
-        angle -= 180
-    elif angle <= -90:
-        angle += 180
-    return angle
+def sample_candidates(seg_dir: Path, credits_path: Path) -> list[dict]:
+    credits = {}
+    if credits_path.exists():
+        credits = {Path(c["file"]).stem: c for c in json.loads(credits_path.read_text())}
+    out = []
+    for f in sorted(seg_dir.glob("*_cutout.png")):
+        stem = f.name.removesuffix("_cutout.png")
+        species = SAMPLE_SPECIES.get(stem.rsplit("_", 1)[0])
+        if species is None:
+            continue
+        c = credits.get(stem, {})
+        out.append({
+            "id": stem, "species": species, "path": f, "source": "sample", "quality": 1.0, "verified": True,
+            "credit": " / ".join(x for x in (c.get("artist"), c.get("license"), c.get("source")) if x),
+        })
+    return out
 
 
-def normalize(img: Image.Image, head: tuple[float, float], max_side: int) -> tuple[Image.Image, float]:
-    alpha = np.asarray(img.getchannel("A"))
-    angle = principal_angle(alpha)
-    # 주축을 수평으로: PIL rotate는 반시계(+) 방향, 이미지 y축이 아래라 부호 그대로 사용
-    rotated = img.rotate(angle, resample=Image.BICUBIC, expand=True)
-
-    # 회전 후 머리 방향 (화면 좌표에서 시계방향으로 -angle만큼 돈 것과 같음)
-    t = math.radians(-angle)
-    hx = head[0] * math.cos(t) - head[1] * math.sin(t)
-    if hx < 0:
-        rotated = rotated.transpose(Image.FLIP_LEFT_RIGHT)
-
-    bbox = rotated.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
-    rotated = rotated.crop(bbox)
-    scale = max_side / max(rotated.size)
-    if scale < 1:
-        rotated = rotated.resize((round(rotated.width * scale), round(rotated.height * scale)), Image.LANCZOS)
-    return rotated, angle
+def inat_candidates(root: Path) -> list[dict]:
+    cur = root / "curation.jsonl"
+    if not cur.exists():
+        return []
+    manifest = {}
+    for line in (root / "manifest.jsonl").read_text().splitlines():
+        try:
+            m = json.loads(line)
+            manifest[m["photo_id"]] = m
+        except json.JSONDecodeError:
+            pass
+    out = []
+    for line in cur.read_text().splitlines():
+        r = json.loads(line)
+        if not r.get("usable") or not r.get("head_known"):
+            continue
+        if r.get("detect_score", 0) < TANK_MIN_DETECT or r.get("mask_quality", 0) < TANK_MIN_QUALITY:
+            continue
+        m = manifest.get(r["photo_id"], {})
+        out.append({
+            "id": f"inat_{r['photo_id']}", "species": r["species"], "path": root / r["cutout"],
+            "source": r["license_group"], "quality": r.get("mask_quality", 0.0),
+            "verified": m.get("quality_grade") == "research",
+            "credit": f"{m.get('attribution', '')} / {m.get('observation_url', '')}",
+        })
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", type=Path, default=Path("outputs/seg"))
-    ap.add_argument("--dst", type=Path, default=Path("../client/Assets/SonMat/Resources/Fish"))
-    ap.add_argument("--max-side", type=int, default=1024)
+    ap.add_argument("--dst", type=Path, required=True, help="Unity Resources/Fish 폴더")
+    ap.add_argument("--seg", type=Path, default=Path("outputs/seg"))
     ap.add_argument("--credits", type=Path, default=Path("data/samples/CREDITS.json"))
+    ap.add_argument("--inat", type=Path, default=Path("data/inat"))
+    ap.add_argument("--per-species", type=int, default=2)
+    ap.add_argument("--max-side", type=int, default=1024)
+    ap.add_argument("--no-noncommercial", action="store_true", help="CC BY-NC 사진 제외")
     args = ap.parse_args()
-    args.dst.mkdir(parents=True, exist_ok=True)
 
-    credits = {}
-    if args.credits.exists():
-        credits = {Path(c["file"]).stem: c for c in json.loads(args.credits.read_text())}
+    cands = sample_candidates(args.seg, args.credits) + inat_candidates(args.inat)
+    if args.no_noncommercial:
+        cands = [c for c in cands if c["source"] != "noncommercial"]
+
+    # 방향·꼬리 판정
+    scored = []
+    for c in cands:
+        r = orient_cutout(Image.open(c["path"]))
+        if not (r.tail_ok and r.head_known):
+            print(f"[제외] {c['id']}: 꼬리 점수 {r.tail_score:.3f}, 방향 확정={r.head_known}")
+            continue
+        c["oriented"] = r
+        c["rank"] = (not c["verified"], PRIORITY[c["source"]], -r.tail_score * c["quality"])
+        scored.append(c)
+
+    args.dst.mkdir(parents=True, exist_ok=True)
+    for old in args.dst.glob("*.png"):
+        old.unlink()
+    for old in args.dst.glob("*.png.meta"):
+        old.unlink()
 
     catalog = []
-    for stem, species, head, length_cm in FISH:
-        src = args.src / f"{stem}_cutout.png"
-        if not src.exists():
-            print(f"[없음] {src}")
-            continue
-        out, angle = normalize(Image.open(src).convert("RGBA"), head, args.max_side)
-        out.save(args.dst / f"{stem}.png", optimize=True)
-        c = credits.get(stem, {})
-        catalog.append({
-            "id": stem,
-            "species": species,
-            "archetype": ARCHETYPE[species],
-            "texture": stem,  # Resources/Fish/<texture>
-            "lengthCm": length_cm,
-            "aspect": round(out.width / out.height, 4),
-            "credit": f"{c.get('artist', '')} / {c.get('license', '')} / {c.get('source', '')}".strip(" /"),
-        })
-        print(f"[완료] {stem}: 회전 {angle:+.1f}°, {out.width}x{out.height}")
+    for species, (archetype, (lo, hi)) in SPECIES.items():
+        chosen = sorted((c for c in scored if c["species"] == species), key=lambda c: c["rank"])[: args.per_species]
+        for k, c in enumerate(chosen):
+            img = c["oriented"].image
+            scale = args.max_side / max(img.size)
+            if scale < 1:
+                img = img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+            img.save(args.dst / f"{c['id']}.png", optimize=True)
+            catalog.append({
+                "id": c["id"], "species": species, "archetype": archetype, "texture": c["id"],
+                "lengthCm": round(lo + (hi - lo) * (k + 0.5) / max(len(chosen), 1)),
+                "aspect": round(img.width / img.height, 4),
+                "license": c["source"], "credit": c["credit"],
+            })
+            print(f"[선택] {species:12s} {c['id']:16s} {c['source']:13s} 꼬리 {c['oriented'].tail_score:.2f}")
+        if not chosen:
+            print(f"[없음] {species}: 조건을 만족하는 컷아웃이 없음")
 
-    (args.dst / "fish_catalog.json").write_text(
-        json.dumps({"fish": catalog}, ensure_ascii=False, indent=2)
-    )
+    (args.dst / "fish_catalog.json").write_text(json.dumps({"fish": catalog}, ensure_ascii=False, indent=2))
     print(f"→ {args.dst} ({len(catalog)}마리)")
 
 
