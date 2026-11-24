@@ -1,6 +1,6 @@
 # 손맛(SonMat) PoC 진행 기록
 
-> 마지막 갱신: 2026-11-13 · 작업 단위가 끝날 때마다 이 문서를 갱신한다.
+> 마지막 갱신: 2026-11-25 · 작업 단위가 끝날 때마다 이 문서를 갱신한다.
 
 잡은 물고기를 찍으면 가상 수조에서 헤엄치게 하는 낚시 앱의 PoC.
 범위: 어종 5종(감성돔·우럭·광어·고등어·농어), 2.5D 수조, 분류 + 세그멘테이션.
@@ -34,6 +34,7 @@ PoC는 AWS 대신 **무료 로컬 환경**(PC GPU + Docker + 무료 터널)에�
 - **Unity 6.3 LTS (6000.3.28f1)**, Personal 라이선스. 명령줄 빌드 가능.
 - **Python**: uv + Python 3.12, PyTorch 2.15 (CUDA), transformers 5.
 - 저장소: `github.com/srclib80/SonMat` (Private)
+- 새 PC/서버 구축 순서: [SETUP.md](SETUP.md)
 
 ---
 
@@ -172,3 +173,4 @@ Windows 빌드 테스트 인자: `-serverUrl -serverToken -testImage -testFlow -
 | 2026-11-13 | `e1da03f` | 시안 5종 앱 화면, 촬영→서버→수조 흐름 |
 | 2026-11-13 | `733abda` | 데이터 수집 현황, 5종 분류 정확도 |
 | 2026-11-13 | `b7193a9` | 폰 UI 찌그러짐 수정 (S25 Ultra 확인) |
+| 2026-11-25 | — | 새 서버 구축 가이드 (docs/SETUP.md) |

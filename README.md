@@ -36,4 +36,4 @@ docker compose -f infra/local/docker-compose.yml down   # 중지 (데이터 유�
 - Docker Engine + Compose
 - 데이터셋·학습 체크포인트는 git에 올리지 않고 S3 버킷(`sonmat-dataset`)에 둔다
 
-진행 기록: [docs/PROGRESS.md](docs/PROGRESS.md)
+진행 기록: [docs/PROGRESS.md](docs/PROGRESS.md) · 새 서버 구축: [docs/SETUP.md](docs/SETUP.md)
