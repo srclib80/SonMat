@@ -1,6 +1,6 @@
 # 손맛(SonMat) 새 서버 구축 가이드
 
-> 마지막 갱신: 2026-11-25 · 다른 PC/서버에 지금과 같은 PoC 개발 환경을 처음부터 만드는 순서.
+> 마지막 갱신: 2026-11-25 (보조 PC 구축 반영) · 다른 PC/서버에 지금과 같은 PoC 개발 환경을 처음부터 만드는 순서.
 > 진행 상황·결정 사항은 [PROGRESS.md](PROGRESS.md) 참고.
 
 전체 구성은 세 부분이다. 필요한 것만 골라 구축해도 된다.
@@ -26,7 +26,7 @@
 | cloudflared | 2026.10.x |
 | Unity | 6.3 LTS **6000.3.28f1** (+ Android Build Support) |
 
-**GPU 메모리:** 세 모델(SigLIP2 so400m, Grounding DINO base, SAM 2.1 large)을 fp16으로 동시에 올리므로 VRAM 8GB 이상 권장. GPU가 없으면 CPU로도 돌지만 사진 1장에 수십 초 걸린다.
+**GPU 메모리:** 세 모델(SigLIP2 so400m, Grounding DINO base, SAM 2.1 large)을 fp16으로 동시에 올리므로 VRAM 8GB 이상 권장. GPU가 없으면 코드가 자동으로 CPU(fp32)로 돌고, RAM 약 7GB를 쓰며 사진 1장에 23~38초 걸린다(14코어 CPU 실측, Unity와 동시 실행 시 더 느림). 앱 요청 타임아웃(60초) 안에는 들어온다.
 
 ---
 
@@ -140,7 +140,26 @@ curl -s -H "X-SonMat-Token: $(grep SONMAT_TOKEN ml/.env | cut -d= -f2)" \
 - `GET /v1/catches/{id}/cutout.png` → 수조용 투명 PNG
 - 첫 요청은 모델 로딩으로 느리고, 이후 사진 1장 약 0.7초 (RTX 3080 Ti 기준)
 
-### 2-6. 폰에서 접속: Cloudflare 임시 터널
+### 2-6. 폰에서 접속: Tailscale Funnel (고정 주소, 권장)
+
+무료 Personal 플랜(비상업 용도)으로 `https://<PC이름>.<tailnet>.ts.net` 고정 HTTPS 주소를 얻는다. 재시작해도 주소가 바뀌지 않는다.
+
+```bash
+# 설치 (Rocky/RHEL 9). WSL2는 systemd 가 켜져 있어야 한다(3-1 참고).
+sudo dnf config-manager --add-repo https://pkgs.tailscale.com/stable/rhel/9/tailscale.repo
+sudo dnf install -y tailscale
+sudo systemctl enable --now tailscaled
+
+sudo tailscale up --hostname=sonmat         # 출력된 login.tailscale.com 주소를 브라우저에서 열어 로그인
+sudo tailscale funnel --bg 8700             # 처음엔 Funnel 활성화 주소가 나온다 → 브라우저에서 Enable
+sudo tailscale funnel status                # https://sonmat.<tailnet>.ts.net → http://127.0.0.1:8700
+```
+
+- Funnel 설정은 tailscaled 에 저장되어 재부팅 후에도 유지된다. 추론 서버(uvicorn)는 따로 다시 띄워야 한다.
+- 끄기: `sudo tailscale funnel --https=443 off`
+- `tailscale up` 후 "System DNS config not ideal" 경고가 나와도 인터넷은 정상 동작했다(WSL2).
+
+### 2-6b. (대안) Cloudflare 임시 터널
 
 ```bash
 # cloudflared 설치 (단일 바이너리)
@@ -153,7 +172,7 @@ cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8700
 # 출력의 https://xxxx.trycloudflare.com 이 폰에서 쓸 주소
 ```
 
-> **주의:** quick tunnel 주소는 실행할 때마다 바뀐다. 고정 주소가 필요하면 Cloudflare 계정에 도메인을 연결해 named tunnel을 쓴다(아직 미구성, PROGRESS "다음 할 일").
+> **주의:** quick tunnel 주소는 실행할 때마다 바뀐다. 고정 주소는 2-6의 Tailscale Funnel을 쓴다.
 > 같은 Wi-Fi 안에서만 쓸 거면 터널 대신 `--host 0.0.0.0` 으로 띄우고 `http://<서버IP>:8700` 을 써도 된다(이때도 토큰 필수).
 
 ### 2-7. (선택) 학습·평가용 데이터 다시 만들기
@@ -202,6 +221,8 @@ cd ~/SonMat
 ./infra/local/setup.sh
 ```
 
+> **포트가 이미 쓰이고 있으면** (예: 다른 MySQL이 3306 사용) `setup.sh` 가 컨테이너 기동에서 실패한다. 이미 만들어진 `infra/local/.env` 의 `MARIADB_PORT`(또는 `REDIS_PORT`, `S3_PORT`, `FILER_PORT`)를 빈 포트로 바꾸고 `setup.sh` 를 다시 실행한다. 확인: `ss -ltn | grep -E ':(3306|6379|8333|8888)\b'`
+
 `setup.sh` 가 하는 일 (여러 번 실행해도 안전):
 1. `infra/local/.env` 가 없으면 `.env.example` 로 만들고 비밀번호·S3 키를 랜덤 생성
 2. `.env` 기준으로 SeaweedFS 인증 파일 `s3.json` 생성
@@ -222,8 +243,26 @@ docker compose -f infra/local/docker-compose.yml down    # 중지 (데이터는 
 ### 4-1. 설치
 
 1. **Unity Hub** 설치 → Installs → **6000.3.28f1** 설치, 모듈에서 **Android Build Support**(OpenJDK, Android SDK & NDK 포함) 체크. iOS는 macOS에서만.
+   - Hub의 기본 목록에는 최신 버전만 보이므로 **다른 버전(예: 6000.6.x)을 깔지 않도록 주의**한다. 다른 버전으로 프로젝트를 열면 업그레이드되어 다른 PC 클론과 어긋난다.
 2. Unity 계정으로 Personal 라이선스 활성화 (명령줄 빌드도 이 라이선스를 쓴다).
 3. Git for Windows + Git LFS (또는 WSL의 git 사용).
+
+**명령줄로 설치하기 (Unity CLI):** Hub 4.x는 `-- --headless` 설치 명령이 없어졌고 별도 Unity CLI로 바뀌었다. WSL에서 그대로 실행할 수 있다.
+
+```bash
+# Unity CLI 설치 (%LOCALAPPDATA%\Unity\bin\unity.exe). UNITY_CLI_SKIP_SETUP=1 은
+# 설치 끝에 AI 에이전트 클라이언트에 Unity 스킬을 자동 설치하는 단계를 건너뛴다.
+curl -fsSL -o /mnt/c/Users/$WINUSER/AppData/Local/Temp/unity-cli-install.ps1 https://unity.com/install.ps1
+cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
+  '$env:UNITY_CLI_SKIP_SETUP="1"; & "$env:LOCALAPPDATA\Temp\unity-cli-install.ps1"'
+
+UCLI=/mnt/c/Users/$WINUSER/AppData/Local/Unity/bin/unity.exe
+"$UCLI" license                       # Unity Personal 이 보이면 라이선스 OK
+"$UCLI" install 6000.3.28f1 -c 8f082d2fe476 -m android --cm --accept-eula -y   # 약 7GB, UAC 확인 창이 뜰 수 있음
+"$UCLI" editors                       # 설치된 에디터 목록
+```
+
+`$WINUSER` 는 Windows 사용자 이름. 6000.3.28f1은 아카이브 버전이라 changeset(`8f082d2fe476`, `ProjectVersion.txt` 참고)을 함께 줘야 한다.
 
 ### 4-2. Windows 드라이브에 별도 클론
 
@@ -285,6 +324,18 @@ SonMat.exe -testScreen camera|list|settings|info     # 개별 화면 확인
 
 > WSL에서 띄운 uvicorn(127.0.0.1:8700)은 Windows의 `127.0.0.1:8700` 으로 접근된다(WSL2 localhost 포워딩).
 
+**WSL에서 실행할 때 주의:**
+- `SonMat.exe` 를 WSL에서 바로 실행하면 첫 스크린샷 전에 종료될 수 있다. PowerShell `Start-Process` 로 띄운다.
+- 프로젝트 설정이 `runInBackground: 0` 이라 **창이 포커스를 잃으면 앱이 멈춘다**. 실행 중에는 다른 창을 클릭하지 않는다.
+- GPU 없는 PC(CPU 추론 23~38초)에서는 `-shotTimes 2.5,4.6,48,56` 처럼 시점을 늘린다.
+
+```bash
+cd /mnt/c && powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath 'C:\dev\SonMat\client\Builds\Windows\SonMat.exe' \
+  -ArgumentList '-serverUrl','http://127.0.0.1:8700','-serverToken','<토큰>','-testImage','C:\dev\shots\fish.jpg', \
+  '-testReset','-testFlow','-testAutoAdd','-screenshot','C:\dev\shots\flow','-shotTimes','2.5,4.6,48,56' -PassThru; \
+  \$p.WaitForExit(180000) | Out-Null"
+```
+
 ### 4-7. 수조 기본 물고기 텍스처 갱신 (선택)
 
 ```bash
@@ -312,7 +363,7 @@ uv run python scripts/prepare_tank_assets.py --dst /mnt/c/dev/SonMat/client/Asse
 - [ ] `nvidia-smi` 에 GPU가 보이고 `torch.cuda.is_available()` 이 `True`
 - [ ] `curl http://127.0.0.1:8700/health` 응답
 - [ ] 물고기 사진으로 `POST /v1/catches` → `status: ok`, 컷아웃 PNG 다운로드 가능
-- [ ] `cloudflared` 주소로 폰 브라우저에서 `/health` 접속
+- [ ] Funnel(또는 `cloudflared`) 주소로 폰 브라우저에서 `/health` 접속
 - [ ] (인프라) `docker compose ps` 세 컨테이너 모두 `healthy`
 - [ ] (Unity) Windows 빌드로 `-testFlow` 실행 → 결과 화면·수조 추가 스크린샷 확인
 - [ ] (Android) APK 설치 → 서버 설정 "연결 확인" 성공 → 촬영 → 수조에 물고기 추가
@@ -327,6 +378,10 @@ uv run python scripts/prepare_tank_assets.py --dst /mnt/c/dev/SonMat/client/Asse
 | CUDA out of memory | VRAM 부족. 다른 GPU 프로세스 종료, 또는 8GB 이상 GPU 사용 |
 | 앱에서 401 | 앱 토큰 ≠ `ml/.env` 토큰 |
 | 앱이 어느 날 서버에 연결 안 됨 | quick tunnel 주소가 바뀜 → 서버 설정에 새 주소 입력 |
+| `setup.sh` 컨테이너 기동 실패 (port is already allocated) | 다른 프로그램이 포트 사용 중 → `infra/local/.env` 의 포트 변경 후 재실행 (3-2) |
+| Hub에 6000.3.28f1이 안 보임 / 다른 버전이 깔림 | 아카이브 버전. Unity CLI로 changeset 지정 설치 (4-1) |
+| `Unity Hub.exe -- --headless` 가 "no longer runs" | Hub 4.x에서 제거됨 → Unity CLI(`unity install`) 사용 |
+| Windows 빌드 `-testFlow` 가 중간에 멈춤 | 창 포커스를 잃어 일시정지 (`runInBackground: 0`) → 실행 중 다른 창 클릭 금지 |
 | SeaweedFS 대신 MinIO를 쓰려 함 | MinIO 공식 이미지 배포 중단으로 SeaweedFS로 교체함. 그대로 SeaweedFS 사용 |
 | Unity가 WSL 경로에서 임포트 반복 | Windows 드라이브(`C:\dev\SonMat`) 클론 사용 |
 | NativeGallery 패키지 해석 실패 | Windows에 git 미설치 / PATH 누락 |

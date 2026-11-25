@@ -1,6 +1,6 @@
 # 손맛(SonMat) PoC 진행 기록
 
-> 마지막 갱신: 2026-11-25 · 작업 단위가 끝날 때마다 이 문서를 갱신한다.
+> 마지막 갱신: 2026-11-25 (보조 PC) · 작업 단위가 끝날 때마다 이 문서를 갱신한다.
 
 잡은 물고기를 찍으면 가상 수조에서 헤엄치게 하는 낚시 앱의 PoC.
 범위: 어종 5종(감성돔·우럭·광어·고등어·농어), 2.5D 수조, 분류 + 세그멘테이션.
@@ -22,6 +22,7 @@ PoC는 AWS 대신 **무료 로컬 환경**(PC GPU + Docker + 무료 터널)에�
 | Unity 2.5D 수조 | ✅ 동작 | 아키타입 4종 행동, 고등어 군영 |
 | 앱 화면 (시안 5종) | ✅ 동작 | 촬영→서버→결과→수조 추가, 기기 저장 |
 | Android APK | ✅ 설치 확인 | Galaxy S25 Ultra에서 화면 정상 표시 확인 |
+| 고정 서버 주소 | ✅ 동작 | Tailscale Funnel (보조 PC, CPU 추론) |
 | AR 길이 측정 | ❌ 미구현 | 지금은 어종 평균 길이 + 수동 수정 |
 | Go API · 큐 | ❌ 미착수 | PoC는 앱 ↔ 추론 서버 직접 연결 |
 
@@ -30,6 +31,7 @@ PoC는 AWS 대신 **무료 로컬 환경**(PC GPU + Docker + 무료 터널)에�
 ## 2. 개발 환경
 
 - **WSL2 Rocky Linux 9** (`~/SonMat`): ML·인프라·git 작업. GPU RTX 3080 Ti 12GB.
+- **보조 PC** (2026-11-25 구축): 같은 구성이지만 NVIDIA GPU 없음 → CPU 추론(사진 1장 23~38초). MariaDB 포트 3307(3306 충돌). 추론 서버를 Tailscale Funnel 고정 주소 `https://sonmat.taile8e981.ts.net` 로 공개.
 - **Windows** (`C:\dev\SonMat` = `/mnt/c/dev/SonMat`): Unity 프로젝트 `client/`. 같은 GitHub 저장소의 별도 클론.
 - **Unity 6.3 LTS (6000.3.28f1)**, Personal 라이선스. 명령줄 빌드 가능.
 - **Python**: uv + Python 3.12, PyTorch 2.15 (CUDA), transformers 5.
@@ -77,7 +79,8 @@ cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8700   # 폰 접속용
 ```
 - `POST /v1/catches` (multipart `image`, 헤더 `X-SonMat-Token`) → `ok` 또는 `retake`
 - 다시 찍기 사유: `not_found`, `low_quality`, `edge_cut`, `too_small`, `tail_missing`
-- **주의:** 터널 주소는 재시작마다 바뀐다 → 앱 목록 → 서버 설정에서 새 주소 입력, 또는 `server_config.json` 갱신 후 재빌드.
+- **주의:** cloudflared 터널 주소는 재시작마다 바뀐다 → 앱 목록 → 서버 설정에서 새 주소 입력, 또는 `server_config.json` 갱신 후 재빌드.
+- **고정 주소:** Tailscale Funnel(무료, 비상업) → `https://<PC이름>.<tailnet>.ts.net`. 설정법은 SETUP 2-6.
 
 ### 데이터 (iNaturalist, 2026-11-13 수집 완료)
 
@@ -153,7 +156,8 @@ Windows 빌드 테스트 인자: `-serverUrl -serverToken -testImage -testFlow -
 - [ ] 감성돔 ↔ 농어 오분류 개선 (프롬프트 보강 또는 소량 파인튜닝 검토)
 - [ ] 전체 큐레이션 실행 후 수조 기본 물고기에 농어·우럭 추가
 - [ ] AR 길이 측정 (AR Foundation) 또는 기준 물체 방식
-- [ ] 고정 서버 주소 (터널 주소가 매번 바뀌는 문제)
+- [x] 고정 서버 주소 → Tailscale Funnel (보조 PC). GPU PC에도 적용할지 결정 필요
+- [ ] 추론 서버 자동 시작 (재부팅 시 uvicorn 수동 실행 필요)
 - [ ] 상업 가능 학습 데이터 확보 계획 (특히 우럭·광어)
 - [ ] Go API · 작업 큐 (MVP 단계)
 
@@ -173,4 +177,5 @@ Windows 빌드 테스트 인자: `-serverUrl -serverToken -testImage -testFlow -
 | 2026-11-13 | `e1da03f` | 시안 5종 앱 화면, 촬영→서버→수조 흐름 |
 | 2026-11-13 | `733abda` | 데이터 수집 현황, 5종 분류 정확도 |
 | 2026-11-13 | `b7193a9` | 폰 UI 찌그러짐 수정 (S25 Ultra 확인) |
-| 2026-11-25 | — | 새 서버 구축 가이드 (docs/SETUP.md) |
+| 2026-11-25 | `6905de5` | 새 서버 구축 가이드 (docs/SETUP.md) |
+| 2026-11-25 | — | 보조 PC 구축(CPU), Unity CLI 설치법, Tailscale Funnel 고정 주소 |
