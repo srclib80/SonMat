@@ -43,3 +43,20 @@ cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8700
 - `POST /v1/catches` (multipart `image`, 헤더 `X-SonMat-Token`) → `status: ok | retake`
 - 다시 찍기 사유: `not_found`, `low_quality`, `edge_cut`(사진 밖으로 잘림), `too_small`, `tail_missing`
 - 분류 정확도 측정: `uv run python scripts/eval_classify.py --per-species 100`
+
+## 수조 장식 (상점 아이템)
+
+산호·말미잘·해초·불가사리·조개·바위 사진을 물고기와 같은 방식(Grounding DINO + SAM 2.1)으로 잘라 2.5D 장식으로 쓴다.
+상업 이용 가능한 사진(CC0 · CC BY · 퍼블릭 도메인)만 받는다.
+
+```bash
+uv run python scripts/fetch_decor.py                  # iNaturalist·Wikimedia → data/decor/raw/{분류}/
+uv run python scripts/cut_decor.py                    # 컷아웃 → data/decor/cut/, 한눈에 보기 → data/decor/sheets/{분류}.jpg
+# sheets 를 보고 마음에 드는 것을 decor_selection.json 에 적는다 (photo = sheets/{분류}.json 의 id)
+uv run python scripts/prepare_decor_assets.py --dst /mnt/c/dev/SonMat/client/Assets/SonMat/Resources/Decor
+```
+
+- 장식은 구멍을 메우지 않고(산호 가지 사이), 아래 변이 잘린 것은 허용한다(모래에 묻힘)
+- `decor_selection.json` 항목: `id, category, photo, nameKo, heightCm, sway(0~1 흔들림), shelter(우럭 은신처), tilt(뒤로 눕힘 각도), wb(색 보정 0~1), flipSrc, rotate`
+- 출처는 Unity `Resources/Decor/CREDITS.txt` 에 기록된다. 바닥 모래는 Poly Haven `coast_sand_02` (CC0)
+- CPU에서는 사진 1장에 10~20초 걸리므로 `--per-category`(기본 24)로 장수를 제한한다

@@ -51,13 +51,13 @@ class SegResult:
 
 
 class FishSegmenter:
-    def __init__(self, device: str | None = None):
+    def __init__(self, device: str | None = None, detector_id: str = DETECTOR_ID, segmenter_id: str = SEGMENTER_ID):
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         dtype = torch.float32
-        self.det_proc = AutoProcessor.from_pretrained(DETECTOR_ID)
-        self.det = AutoModelForZeroShotObjectDetection.from_pretrained(DETECTOR_ID, dtype=dtype).to(self.device).eval()
-        self.sam_proc = Sam2Processor.from_pretrained(SEGMENTER_ID)
-        self.sam = Sam2Model.from_pretrained(SEGMENTER_ID, dtype=dtype).to(self.device).eval()
+        self.det_proc = AutoProcessor.from_pretrained(detector_id)
+        self.det = AutoModelForZeroShotObjectDetection.from_pretrained(detector_id, dtype=dtype).to(self.device).eval()
+        self.sam_proc = Sam2Processor.from_pretrained(segmenter_id)
+        self.sam = Sam2Model.from_pretrained(segmenter_id, dtype=dtype).to(self.device).eval()
 
     @torch.inference_mode()
     def detect(self, image: Image.Image, prompt: str = DEFAULT_PROMPT, threshold: float = 0.3):
