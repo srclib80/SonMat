@@ -31,7 +31,7 @@ namespace SonMat.App
             new GameObject("SonMatApp").AddComponent<AppController>();
         }
 
-        enum View { Home, Camera, Processing, Result, Retake }
+        enum View { Home, Camera, Processing, Result, Retake, Decorate }
 
         static readonly Dictionary<string, string> Archetypes = new()
         {
@@ -128,6 +128,8 @@ namespace SonMat.App
 
             if (Input.GetKeyDown(KeyCode.Escape)) Back();
 
+            if (view == View.Decorate && overlay.childCount == 0) UpdateDecorate();
+
             if (view == View.Home && overlay.childCount == 0 && Input.GetMouseButtonDown(0))
             {
                 Vector2 sp = Input.mousePosition;
@@ -169,6 +171,7 @@ namespace SonMat.App
             switch (view)
             {
                 case View.Camera: ShowHome(); break;
+                case View.Decorate: ShowHome(); break;
                 case View.Result: case View.Retake: OpenCamera(); break;
                 case View.Processing: break;
                 default: Application.Quit(); break;
@@ -178,6 +181,7 @@ namespace SonMat.App
         void SetView(View v, bool tankVisible)
         {
             if (view == View.Camera && v != View.Camera) StopCamera();
+            if (view == View.Decorate && v != View.Decorate) { SelectDecor(null); dragging = false; }
             view = v;
             layer.Clear();
             backdrop.Clear();
@@ -205,7 +209,13 @@ namespace SonMat.App
             countLabel = Ui.Text(logo, "", 13, Ui.Sub);
             UpdateCount();
 
-            var listBtn = Ui.Btn(top, OpenList).Size(44, 44).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            var right = Ui.Box(top).Row();
+            var decoBtn = Ui.Btn(right, ShowDecorate).H(44).R(22).Bg(Ui.Glass).Bd(1, Ui.GlassBorder).P(0, 16, 0, 12);
+            decoBtn.Add(new Icon(Icon.Kind.Coral, 20, Ui.Hex("#FF9A6B")));
+            Ui.Spacer(decoBtn, 6);
+            Ui.Text(decoBtn, "꾸미기", 14, Ui.Ink, true);
+            Ui.Spacer(right, 10);
+            var listBtn = Ui.Btn(right, OpenList).Size(44, 44).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
             listBtn.Add(new Icon(Icon.Kind.List, 20, Ui.Ink));
 
             var hint = Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(20, float.NaN, float.NaN, 18).Ignore();
@@ -260,6 +270,279 @@ namespace SonMat.App
         {
             infoCard?.RemoveFromHierarchy();
             infoCard = null;
+        }
+
+        // ================= 1-1. 수조 꾸미기 (상점 · 배치) =================
+
+        const float ShopWidth = 272;
+        DecorItem selectedDecor;
+        bool dragging;
+        Vector2 grabOffset;
+        VisualElement decorBar, shopPanel, shopTab;
+        Label decorCountLabel;
+        bool shopOpen = true;
+        bool pinching;
+        float pinchDist;
+
+        float ShopVisibleWidth => shopOpen ? ShopWidth : 0f;
+
+        void ShowDecorate()
+        {
+            SetView(View.Decorate, true);
+            var tank = FishTank.Instance;
+
+            var title = Ui.Pill(layer, Ui.Glass, 8, 16).Bd(1, Ui.GlassBorder).Abs(20, 16).Ignore();
+            title.Add(new Icon(Icon.Kind.Coral, 20, Ui.Hex("#FF9A6B")));
+            Ui.Spacer(title, 8);
+            Ui.Text(title, "수조 꾸미기", 16, Ui.Ink, true);
+
+            var hint = Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(20, float.NaN, float.NaN, 18).Ignore();
+            Ui.Text(hint, "끌어서 옮기기 · 두 손가락으로 크기 조절", 12, Ui.Hex("#D5E6ED"));
+
+            // 상점을 접었을 때 오른쪽 위에 뜨는 버튼 (상점 열기 · 완료)
+            shopTab = Ui.Box(layer).Row().Abs(float.NaN, 16, 20);
+            var openShop = Ui.Btn(shopTab, () => SetShopOpen(true)).H(44).P(0, 16).R(22).Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            openShop.Add(new Icon(Icon.Kind.Shop, 18, Ui.Ink));
+            Ui.Spacer(openShop, 8);
+            Ui.Text(openShop, "상점", 15, Ui.Ink, true);
+            Ui.Spacer(shopTab, 8);
+            var doneTab = Ui.Btn(shopTab, ShowHome).H(44).P(0, 20).R(22).Bg(Ui.Coral);
+            Ui.Text(doneTab, "완료", 15, Ui.CoralInk, true);
+
+            // 오른쪽 상점 패널
+            var shop = shopPanel = Ui.Box(layer).Abs(float.NaN, 0, 0, 0).W(ShopWidth).Col().Bg(Ui.A(Ui.Panel, 0.95f)).P(14, 14, 12, 14);
+            shop.style.borderLeftWidth = 1; shop.style.borderLeftColor = Ui.Line;
+            var head = Ui.Box(shop).Row().NoShrink();
+            head.Add(new Icon(Icon.Kind.Shop, 20, Ui.Ink));
+            Ui.Spacer(head, 8);
+            Ui.Text(head, "상점", 18, Ui.Ink, true).Grow();
+            var badge = Ui.Pill(head, Ui.A(Ui.Mint, 0.18f), 4, 10).Bd(1, Ui.A(Ui.Mint, 0.6f)).NoShrink();
+            Ui.Text(badge, "테스트 · 무제한", 11, Ui.Mint, true);
+            Ui.Spacer(head, 6);
+            // 상점 접기 → 오른쪽에 놓인 장식도 고르고 옮길 수 있게
+            var fold = Ui.Btn(head, () => SetShopOpen(false)).Size(34, 34).Round().Bg(Ui.Field).NoShrink();
+            fold.Add(new Icon(Icon.Kind.Chevron, 16, Ui.Ink));
+            Ui.Spacer(shop, 6);
+            decorCountLabel = Ui.Text(shop, "", 12, Ui.Sub).NoShrink();
+            UpdateDecorCount();
+            Ui.Spacer(shop, 8);
+
+            var scroll = new ScrollView(ScrollViewMode.Vertical);
+            scroll.Grow();
+            scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden; // 손가락으로 끌어 스크롤 (막대가 타일을 가림)
+            shop.Add(scroll);
+            var catalog = DecorCatalog.Load();
+            const float tileW = (ShopWidth - 28 - 8) / 2f;
+            if (catalog.decor.Length == 0)
+                Ui.Text(scroll, "장식 목록이 비어 있어요", 13, Ui.Faint);
+            VisualElement row = null;
+            for (int i = 0; i < catalog.decor.Length; i++)
+            {
+                var entry = catalog.decor[i];
+                if (i % 2 == 0) { row = Ui.Box(scroll).Row(Align.FlexStart); row.style.marginBottom = 8; }
+                var tile = Ui.Btn(row, () => BuyDecor(entry)).Size(tileW, 118).Col().R(12).Bg(Ui.Field).P(6, 6).NoShrink();
+                tile.style.marginRight = i % 2 == 0 ? 8 : 0;
+                tile.style.justifyContent = Justify.FlexStart;
+                var thumb = Ui.Box(tile).H(80).R(9).Bg(Ui.Stage);
+                thumb.style.alignSelf = Align.Stretch;
+                var tex = Resources.Load<Texture2D>("Decor/" + entry.texture);
+                if (tex != null) Ui.Picture(thumb, tex, ScaleMode.ScaleToFit).Abs(4, 4, 4, 2).Ignore();
+                Ui.Spacer(tile, 5);
+                var name = Ui.Text(tile, entry.nameKo, 12, Ui.Ink, true);
+                name.style.unityTextAlign = TextAnchor.MiddleCenter;
+                name.pickingMode = PickingMode.Ignore;
+            }
+            Ui.Spacer(shop, 10);
+            var doneRow = Ui.Box(shop).Row().NoShrink();
+            var clear = Ui.BigButton(doneRow, "모두 없애기", false, ConfirmClearDecor);
+            clear.style.marginRight = 8;
+            Ui.BigButton(doneRow, "완료", true, ShowHome);
+            SetShopOpen(shopOpen);
+
+            // 고른 장식 위에 뜨는 도구 (뒤집기 · 빼기)
+            decorBar = Ui.Box(layer).Row().Abs(0, 0);
+            decorBar.style.display = DisplayStyle.None;
+            var flip = Ui.Btn(decorBar, () => { if (selectedDecor != null) tank.FlipDecor(selectedDecor); })
+                .Size(40, 40).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            flip.Add(new Icon(Icon.Kind.Flip, 18, Ui.Ink));
+            Ui.Spacer(decorBar, 8);
+            var trash = Ui.Btn(decorBar, () =>
+            {
+                if (selectedDecor == null) return;
+                var n = selectedDecor.Entry.nameKo;
+                tank.RemoveDecor(selectedDecor);
+                selectedDecor = null;
+                decorBar.style.display = DisplayStyle.None;
+                UpdateDecorCount();
+                Toast($"{n}{Josa(n, "을", "를")} 뺐어요");
+            }).Size(40, 40).Round().Bg(Ui.A(Ui.Amber, 0.9f)).Bd(1, Ui.GlassBorder);
+            trash.Add(new Icon(Icon.Kind.Trash, 18, Ui.AmberInk));
+            Ui.Spacer(decorBar, 14);
+            // 크기 줄이기 · 키우기
+            var smaller = Ui.Btn(decorBar, () => ScaleSelected(1f / 1.15f)).Size(40, 40).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            smaller.Add(new Icon(Icon.Kind.Minus, 16, Ui.Ink));
+            Ui.Spacer(decorBar, 8);
+            var bigger = Ui.Btn(decorBar, () => ScaleSelected(1.15f)).Size(40, 40).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            bigger.Add(new Icon(Icon.Kind.Plus, 16, Ui.Ink));
+        }
+
+        void SetShopOpen(bool open)
+        {
+            shopOpen = open;
+            if (shopPanel != null) shopPanel.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
+            if (shopTab != null) shopTab.style.display = open ? DisplayStyle.None : DisplayStyle.Flex;
+        }
+
+        void ScaleSelected(float factor)
+        {
+            if (selectedDecor == null || FishTank.Instance == null) return;
+            FishTank.Instance.ScaleDecor(selectedDecor, factor);
+            float s = selectedDecor.Placed.Scale;
+            if (s <= PlacedDecor.MinScale + 0.001f) Toast("가장 작은 크기예요");
+            else if (s >= PlacedDecor.MaxScale - 0.001f) Toast("가장 큰 크기예요");
+        }
+
+        void ConfirmClearDecor()
+        {
+            var tank = FishTank.Instance;
+            if (tank == null || tank.Decor.Count == 0) { Toast("치울 장식이 없어요"); return; }
+            var dim = OpenOverlay();
+            dim.Center();
+            var card = Ui.Box(dim).W(360).Col().R(18).Bg(Ui.Panel).Bd(1, Ui.Line).P(20, 22, 18, 22);
+            Ui.Text(card, "장식을 모두 없앨까요?", 18, Ui.Ink, true);
+            Ui.Spacer(card, 6);
+            Ui.Text(card, $"수조에 놓은 장식 {tank.Decor.Count}개가 모두 사라지고 모래만 남아요.", 13, Ui.Sub).style.whiteSpace = WhiteSpace.Normal;
+            Ui.Spacer(card, 16);
+            var row = Ui.Box(card).Row();
+            var cancel = Ui.BigButton(row, "취소", false, CloseOverlay);
+            cancel.style.marginRight = 8;
+            Ui.BigButton(row, "모두 없애기", true, () =>
+            {
+                CloseOverlay();
+                SelectDecor(null);
+                dragging = false;
+                tank.RemoveAllDecor();
+                UpdateDecorCount();
+                Toast("장식을 모두 치웠어요");
+            });
+        }
+
+        void BuyDecor(DecorEntry entry)
+        {
+            float w = layer.layout.width > 0 ? layer.layout.width : 844;
+            float visible = 1f - ShopVisibleWidth / w;
+            var item = FishTank.Instance != null ? FishTank.Instance.AddDecor(entry.id, true, visible) : null;
+            if (item == null) { Toast("장식을 놓지 못했어요"); return; }
+            SelectDecor(item);
+            UpdateDecorCount();
+            Toast($"{entry.nameKo}{Josa(entry.nameKo, "을", "를")} 놓았어요 · 끌어서 옮길 수 있어요");
+        }
+
+        void UpdateDecorCount()
+        {
+            if (decorCountLabel == null) return;
+            int n = FishTank.Instance != null ? FishTank.Instance.Decor.Count : 0;
+            decorCountLabel.text = n == 0 ? "아직 모래뿐이에요. 마음에 드는 장식을 골라보세요" : $"수조에 놓은 장식 {n}개";
+            decorCountLabel.style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        void SelectDecor(DecorItem item)
+        {
+            if (selectedDecor != null && selectedDecor != item) selectedDecor.SetHighlight(false);
+            selectedDecor = item;
+            if (item != null) item.SetHighlight(true);
+            if (decorBar != null) decorBar.style.display = item != null ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        /// <summary>꾸미기 화면: 장식 누르기 → 고르기, 끌기 → 바닥 위에서 옮기기.</summary>
+        void UpdateDecorate()
+        {
+            var tank = FishTank.Instance;
+            if (tank == null) return;
+            Vector2 sp = Input.mousePosition;
+
+            // 두 손가락 핀치 → 고른 장식 크기 조절 (PC는 마우스 휠)
+            if (Input.touchCount >= 2)
+            {
+                float dist = Vector2.Distance(Input.GetTouch(0).position, Input.GetTouch(1).position);
+                if (!pinching)
+                {
+                    pinching = true;
+                    dragging = false;
+                    pinchDist = dist;
+                    if (selectedDecor == null)
+                    {
+                        var mid = (Input.GetTouch(0).position + Input.GetTouch(1).position) * 0.5f;
+                        SelectDecor(tank.PickDecorAt(mid));
+                    }
+                }
+                else if (selectedDecor != null && pinchDist > 1f && dist > 1f)
+                {
+                    tank.ScaleDecor(selectedDecor, dist / pinchDist, commit: false);
+                    pinchDist = dist;
+                }
+                PlaceDecorBar();
+                return;
+            }
+            if (pinching)
+            {
+                // 손가락을 모두 뗄 때까지 끌기를 막는다 (한 손가락이 남아 있으면 장식이 튄다)
+                if (Input.touchCount == 0) { pinching = false; tank.CommitDecor(); }
+                PlaceDecorBar();
+                return;
+            }
+            float wheel = Input.mouseScrollDelta.y;
+            if (selectedDecor != null && Mathf.Abs(wheel) > 0.01f)
+                tank.ScaleDecor(selectedDecor, Mathf.Pow(1.08f, wheel));
+
+            if (Input.GetMouseButtonDown(0))
+            {
+                var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y));
+                var picked = root.panel.Pick(pp);
+                bool onTank = picked == null || picked == root || picked == root.parent || picked == root.panel.visualTree;
+                if (onTank)
+                {
+                    var d = tank.PickDecorAt(sp);
+                    SelectDecor(d);
+                    if (d != null)
+                    {
+                        dragging = true;
+                        grabOffset = sp - (Vector2)tank.WorldToScreen(d.transform.position);
+                    }
+                }
+            }
+            if (dragging && selectedDecor != null && Input.GetMouseButton(0))
+            {
+                if (tank.FloorPointFromScreen(sp - grabOffset, out var p)) tank.MoveDecor(selectedDecor, p.x, p.z);
+            }
+            if (dragging && Input.GetMouseButtonUp(0))
+            {
+                dragging = false;
+                tank.CommitDecor();
+            }
+            PlaceDecorBar();
+        }
+
+        void PlaceDecorBar()
+        {
+            if (decorBar == null || selectedDecor == null || root.panel == null) return;
+            var top = selectedDecor.transform.position + Vector3.up * selectedDecor.WorldHeight;
+            Vector3 s = FishTank.Instance.WorldToScreen(top);
+            var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(s.x, Screen.height - s.y));
+            float w = layer.layout.width > 0 ? layer.layout.width : 844;
+            float x = Mathf.Clamp(pp.x - layer.layout.x - 104, 8, w - ShopVisibleWidth - 230);
+            float y = Mathf.Clamp(pp.y - layer.layout.y - 50, 64, 320);
+            decorBar.style.left = x;
+            decorBar.style.top = y;
+        }
+
+        /// <summary>받침 있는 글자면 a(을/이), 없으면 b(를/가).</summary>
+        static string Josa(string word, string a, string b)
+        {
+            if (string.IsNullOrEmpty(word)) return b;
+            char c = word[word.Length - 1];
+            return c >= 0xAC00 && c <= 0xD7A3 && (c - 0xAC00) % 28 != 0 ? a : b;
         }
 
         // ================= 2. 촬영 =================
@@ -1020,6 +1303,21 @@ namespace SonMat.App
                 case "camera": OpenCamera(); break;
                 case "list": OpenList(); break;
                 case "settings": OpenSettings(); break;
+                case "decor":
+                    ShowDecorate();
+                    var all = FishTank.Instance.Decor;
+                    if (all.Count > 0) SelectDecor(all[all.Count - 1]);
+                    break;
+                case "decorfold": // 상점 접고, 마지막 장식을 골라 1.6배로 키운 화면
+                    ShowDecorate();
+                    SetShopOpen(false);
+                    var all2 = FishTank.Instance.Decor;
+                    if (all2.Count > 0) { SelectDecor(all2[all2.Count - 1]); ScaleSelected(1.6f); }
+                    break;
+                case "decorclear":
+                    ShowDecorate();
+                    ConfirmClearDecor();
+                    break;
                 case "info":
                     foreach (var f in FishTank.Instance.Fishes)
                     {

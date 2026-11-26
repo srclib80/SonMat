@@ -154,7 +154,7 @@ MonoBehaviour:
   flatfishTiltDeg: 50
   waterTop: {r: 0.16, g: 0.52, b: 0.7, a: 1}
   waterBottom: {r: 0.02, g: 0.12, b: 0.22, a: 1}
-  sandColor: {r: 0.55, g: 0.5, b: 0.38, a: 1}
+  sandColor: {r: 1.12, g: 1.1, b: 1.06, a: 1}
   maxDepthFog: 0.45
   cameraFov: 38
 --- !u!4 &1627910309

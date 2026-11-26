@@ -1,0 +1,2 @@
+gravel.jpg, gravel_normal.jpg — "Gravel 023" by ambientCG (https://ambientcg.com/a/Gravel023), CC0 1.0
+  (색 지도에 AO를 곱하고 대비를 조정함)

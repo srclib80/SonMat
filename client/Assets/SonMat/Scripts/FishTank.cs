@@ -4,7 +4,8 @@ using UnityEngine;
 namespace SonMat.Tank
 {
     /// <summary>
-    /// 가상 수조: 환경(배경·빛줄기·바닥 커스틱·바위·기포)과 카메라를 만들고,
+    /// 가상 수조: 환경(배경·빛줄기·모래 바닥·떠다니는 입자)과 카메라를 만들고,
+    /// 저장된 장식(상점에서 추가한 산호·해초·바위 등)을 놓은 뒤
     /// Resources/Fish/fish_catalog.json 의 물고기들을 풀어 놓는다.
     ///
     /// 좌표: 1 unit = 10cm. 수조 앞유리 z=0, 뒷벽 z=depth, 바닥 y=-height/2.
@@ -21,9 +22,12 @@ namespace SonMat.Tank
         [Tooltip("넙치형이 바닥에서 카메라 쪽으로 기울어지는 각도")] public float flatfishTiltDeg = 50f;
 
         [Header("물 색")]
-        public Color waterTop = new(0.16f, 0.52f, 0.70f);
-        public Color waterBottom = new(0.02f, 0.12f, 0.22f);
-        public Color sandColor = new(0.55f, 0.50f, 0.38f);
+        public Color waterTop = new(0.10f, 0.40f, 0.66f);
+        public Color waterBottom = new(0.01f, 0.07f, 0.17f);
+        [Tooltip("자갈모래 사진 텍스처에 곱하는 색")] public Color sandColor = new(1.12f, 1.1f, 1.06f);
+        [Tooltip("모래층 두께: 화면 아래쪽에 단면이 보인다")] public float sandDepth = 1.3f;
+        [Tooltip("먼 바닥이 묻히는 물안개 색 (뒷벽 아래쪽과 같은 색)")] public Color hazeColor = new(0.10f, 0.30f, 0.42f);
+        [Range(0f, 1f)] public float hazeStrength = 0.55f;
         [Range(0f, 1f)] public float maxDepthFog = 0.45f;
 
         [Header("카메라")]
@@ -31,9 +35,12 @@ namespace SonMat.Tank
 
         public Vector3 SwimMin { get; private set; }
         public Vector3 SwimMax { get; private set; }
-        float FloorY => -size.y * 0.5f;
+        float FloorY => -size.y * 0.5f + sandDepth;
 
-        readonly List<Vector3> rockSpots = new();
+        readonly List<Vector3> rockSpots = new(); // 볼락형이 머무는 곳 (장식 중 shelter 인 것 앞)
+        readonly List<DecorItem> decor = new();
+        Transform decorRoot;
+        Shader decorShader, shadowShader;
         Camera cam;
         Shader fishShader;
         Transform fishRoot;
@@ -43,6 +50,7 @@ namespace SonMat.Tank
         public bool IsReady { get; private set; }
         public int FishCount => fishes.Count;
         public IReadOnlyList<FishInfo> Fishes => fishes;
+        public IReadOnlyList<DecorItem> Decor => decor;
 
         void Awake() => Instance = this;
 
@@ -50,12 +58,15 @@ namespace SonMat.Tank
         {
             if (Application.isMobilePlatform) Screen.orientation = ScreenOrientation.LandscapeLeft;
 
-            SwimMin = new Vector3(-size.x * 0.5f, FloorY, 0.6f);
+            SwimMin = new Vector3(-size.x * 0.5f, FloorY + 0.4f, 0.6f); // 자갈 둔덕 위로
             SwimMax = new Vector3(size.x * 0.5f, size.y * 0.5f - 0.6f, size.z - 0.6f);
 
             fishShader = LoadShader("SonMat/FishUnlit");
+            decorShader = LoadShader("SonMat/DecorUnlit");
+            shadowShader = LoadShader("SonMat/ContactShadow");
             SetupCamera();
             BuildEnvironment();
+            RestoreDecor();
             fishRoot = new GameObject("Fish").transform;
             fishRoot.SetParent(transform, false);
             SpawnFish();
@@ -107,57 +118,158 @@ namespace SonMat.Tank
             var backMat = new Material(LoadShader("SonMat/TankBackground"));
             backMat.SetColor("_Top", waterTop);
             backMat.SetColor("_Bottom", waterBottom);
+            backMat.SetColor("_Haze", hazeColor);
+            backMat.SetFloat("_HazeStrength", hazeStrength);
+            // 물안개 띠는 바닥이 뒷벽과 만나는 높이에 (뒷벽 uv y)
+            backMat.SetFloat("_HazeY", (FloorY + size.y * 0.8f) / (size.y * 1.6f));
             back.GetComponent<MeshRenderer>().sharedMaterial = backMat;
 
-            // 바닥: 모래 + 커스틱
-            var floor = CreateQuad("Floor", env, new Vector3(0f, FloorY, size.z * 0.5f), Quaternion.Euler(90f, 0f, 0f),
-                                   new Vector3(size.x * 2.2f, size.z * 2f, 1f));
+            // 바닥: 자갈모래 사진(CC0, ambientCG Gravel037) + 노멀맵. 윗면은 완만한 굴곡,
+            // 앞쪽(유리 쪽)은 모래층 단면이 화면 아래에 보이게 한다.
             var sandMat = new Material(LoadShader("SonMat/TankSurface"));
             sandMat.SetColor("_Color", sandColor);
-            sandMat.SetColor("_WaterColor", waterBottom);
-            floor.GetComponent<MeshRenderer>().sharedMaterial = sandMat;
+            // 뒷벽과 만나는 곳에서 뒷벽 아래쪽 색과 같아지도록 → 경계선이 물에 묻혀 보인다
+            sandMat.SetColor("_WaterColor", Color.Lerp(waterBottom, hazeColor, hazeStrength));
+            sandMat.SetFloat("_FogDepth", size.z);
+            sandMat.SetFloat("_FogMax", 0.55f);
+            sandMat.SetFloat("_FogPower", 1.8f);
+            var sandTex = Resources.Load<Texture2D>("Textures/gravel");
+            var sandNormal = Resources.Load<Texture2D>("Textures/gravel_normal");
+            if (sandTex != null) sandMat.SetTexture("_MainTex", sandTex);
+            if (sandNormal != null) sandMat.SetTexture("_BumpMap", sandNormal);
+            sandMat.SetFloat("_TexWorldSize", 6f); // 수조 자갈 알갱이가 화면에서 보일 만큼 굵게
+            sandMat.SetFloat("_BumpScale", 0.9f);
+            sandMat.SetFloat("_CausticStrength", 0.14f);
+            sandMat.SetFloat("_CausticScale", 1.1f);
 
-            // 바위 (볼락형 정지 유영 지점)
-            var rockShader = LoadShader("SonMat/TankSurface");
-            Color[] rockColors = { new(0.42f, 0.38f, 0.32f), new(0.36f, 0.35f, 0.33f), new(0.46f, 0.42f, 0.34f), new(0.30f, 0.31f, 0.30f) };
-            var rockMats = new Material[rockColors.Length];
-            for (int i = 0; i < rockColors.Length; i++)
+            var top = new GameObject("Floor", typeof(MeshFilter), typeof(MeshRenderer));
+            top.transform.SetParent(env, false);
+            top.GetComponent<MeshFilter>().sharedMesh = BuildSandTop();
+            top.GetComponent<MeshRenderer>().sharedMaterial = sandMat;
+
+            sandMat.SetFloat("_FrontTopY", FloorY - LipRadius);
+            sandMat.SetFloat("_FrontBottomY", FloorY - LipRadius - 2.2f);
+            sandMat.SetFloat("_FrontDark", 0.7f);
+            var front = new GameObject("FloorFront", typeof(MeshFilter), typeof(MeshRenderer));
+            front.transform.SetParent(env, false);
+            front.GetComponent<MeshFilter>().sharedMesh = BuildSandFront();
+            front.GetComponent<MeshRenderer>().sharedMaterial = sandMat;
+
+            // 물속에 떠다니는 작은 입자 (깊이감)
+            CreateMarineSnow(env);
+        }
+
+        const float LipRadius = 0.45f; // 앞 모서리가 둥글게 말려 내려가는 반지름
+
+        /// <summary>자갈 윗면의 자연스러운 굴곡 (펄린 노이즈 두 겹). 앞쪽 모서리가 오르내리고, 뒤로 갈수록 살짝 높아진다.</summary>
+        float SandDune(float x, float z)
+        {
+            float big = (Mathf.PerlinNoise(x * 0.15f + 11.3f, z * 0.22f + 4.1f) - 0.5f) * 2f;  // 큰 둔덕
+            float mid = (Mathf.PerlinNoise(x * 0.45f + 2.7f, z * 0.5f + 9.6f) - 0.5f) * 2f;   // 작은 물결
+            float front = Mathf.Lerp(1f, 0.7f, Mathf.Clamp01(z / 4f));
+            float rise = 0.35f * Mathf.SmoothStep(0f, 1f, z / size.z); // 뒤쪽이 조금 높게 쌓인 수조 바닥
+            return front * (0.52f * big + 0.15f * mid) + rise;
+        }
+
+        /// <summary>(x, z)의 자갈 윗면 높이 (장식·넙치가 놓이는 높이).</summary>
+        public float SandY(float x, float z) => FloorY + SandDune(x, Mathf.Max(z, LipRadius));
+
+        Mesh BuildSandTop()
+        {
+            // 앞쪽 몇 줄은 4분원으로 말려 내려가는 모서리, 나머지는 뒤까지 고르게
+            const int nx = 220, nLip = 10, nBack = 40, nz = nLip + nBack;
+            float x0 = -size.x * 1.1f, x1 = size.x * 1.1f, z1 = size.z * 1.6f;
+            var v = new Vector3[(nx + 1) * (nz + 1)];
+            for (int j = 0; j <= nz; j++)
+            for (int i = 0; i <= nx; i++)
             {
-                rockMats[i] = new Material(rockShader);
-                rockMats[i].SetColor("_Color", rockColors[i]);
-                rockMats[i].SetColor("_WaterColor", waterBottom);
-                rockMats[i].SetFloat("_CausticStrength", 0.45f);
-            }
-            var rng = new System.Random(7);
-            float[] rockXs = { -0.36f, 0.30f, -0.05f };
-            foreach (float fx in rockXs)
-            {
-                float x = fx * size.x + (float)(rng.NextDouble() - 0.5) * 2f;
-                float z = size.z * (0.55f + (float)rng.NextDouble() * 0.3f);
-                var cluster = new GameObject("Rocks").transform;
-                cluster.SetParent(env, false);
-                cluster.localPosition = new Vector3(x, FloorY, z);
-                for (int i = 0; i < 4; i++)
+                float x = Mathf.Lerp(x0, x1, (float)i / nx), z, y;
+                if (j <= nLip)
                 {
-                    var rock = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    Destroy(rock.GetComponent<Collider>());
-                    rock.name = "Rock";
-                    rock.transform.SetParent(cluster, false);
-                    float s = 1.2f + (float)rng.NextDouble() * 2.2f;
-                    rock.transform.localScale = new Vector3(s * 1.4f, s * 0.8f, s);
-                    rock.transform.localPosition = new Vector3(((float)rng.NextDouble() - 0.5f) * 3f, s * 0.2f,
-                                                               ((float)rng.NextDouble() - 0.5f) * 2f);
-                    rock.transform.localRotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, ((float)rng.NextDouble() - 0.5f) * 20f);
-                    rock.GetComponent<MeshRenderer>().sharedMaterial = rockMats[rng.Next(rockMats.Length)];
+                    float a = 0.5f * Mathf.PI * j / nLip;
+                    z = LipRadius * (1f - Mathf.Cos(a));
+                    y = FloorY + SandDune(x, LipRadius) - LipRadius * (1f - Mathf.Sin(a));
                 }
-                // 바위 앞쪽 살짝 위가 정지 유영 지점
-                rockSpots.Add(new Vector3(x, FloorY + 2.2f, z - 2.2f));
+                else
+                {
+                    z = Mathf.Lerp(LipRadius, z1, (float)(j - nLip) / nBack);
+                    y = FloorY + SandDune(x, z);
+                }
+                v[j * (nx + 1) + i] = new Vector3(x, y, z);
             }
+            var tris = new int[nx * nz * 6];
+            int t = 0;
+            for (int j = 0; j < nz; j++)
+            for (int i = 0; i < nx; i++)
+            {
+                int a = j * (nx + 1) + i, b = a + 1, c = a + nx + 1, d = c + 1;
+                tris[t++] = a; tris[t++] = c; tris[t++] = b;
+                tris[t++] = b; tris[t++] = c; tris[t++] = d;
+            }
+            var m = new Mesh { name = "SandTop", vertices = v, triangles = tris };
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
 
-            // 기포
-            float[] bubbleXs = { -0.42f, 0.38f };
-            foreach (float fx in bubbleXs)
-                CreateBubbles(env, new Vector3(fx * size.x, FloorY + 0.2f, size.z * 0.75f));
+        /// <summary>유리 바로 뒤 모래층 단면 (z = 0 세로 면). 윗변은 윗면 굴곡과 맞춘다.</summary>
+        Mesh BuildSandFront()
+        {
+            const int nx = 220;
+            float x0 = -size.x * 1.1f, x1 = size.x * 1.1f, bottom = -size.y * 1.5f;
+            var v = new Vector3[(nx + 1) * 2];
+            var n = new Vector3[v.Length];
+            for (int i = 0; i <= nx; i++)
+            {
+                float x = Mathf.Lerp(x0, x1, (float)i / nx);
+                v[i * 2] = new Vector3(x, bottom, 0f);
+                v[i * 2 + 1] = new Vector3(x, FloorY + SandDune(x, LipRadius) - LipRadius, 0f);
+                n[i * 2] = n[i * 2 + 1] = Vector3.back;
+            }
+            var tris = new int[nx * 6];
+            int t = 0;
+            for (int i = 0; i < nx; i++)
+            {
+                int a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+                tris[t++] = a; tris[t++] = b; tris[t++] = c;
+                tris[t++] = c; tris[t++] = b; tris[t++] = d;
+            }
+            var m = new Mesh { name = "SandFront", vertices = v, normals = n, triangles = tris };
+            m.RecalculateBounds();
+            return m;
+        }
+
+        void CreateMarineSnow(Transform parent)
+        {
+            var go = new GameObject("MarineSnow");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = new Vector3(0f, 0f, size.z * 0.5f);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = ps.main;
+            main.loop = true;
+            main.prewarm = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(14f, 22f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.02f, 0.08f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.08f);
+            main.startColor = new Color(0.8f, 0.95f, 1f, 0.35f);
+            main.maxParticles = 220;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.gravityModifier = -0.002f;
+            var emission = ps.emission;
+            emission.rateOverTime = 10f;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(size.x * 1.1f, size.y, size.z);
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.08f;
+            noise.frequency = 0.2f;
+            noise.scrollSpeed = 0.05f;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = new Material(LoadShader("SonMat/Bubble"));
+            r.renderMode = ParticleSystemRenderMode.Billboard;
+            ps.Play();
         }
 
         GameObject CreateQuad(string name, Transform parent, Vector3 pos, Quaternion rot, Vector3 scale)
@@ -171,7 +283,7 @@ namespace SonMat.Tank
             return q;
         }
 
-        void CreateBubbles(Transform parent, Vector3 pos)
+        public ParticleSystem CreateBubbles(Transform parent, Vector3 pos)
         {
             var go = new GameObject("Bubbles");
             go.transform.SetParent(parent, false);
@@ -210,6 +322,7 @@ namespace SonMat.Tank
             r.renderMode = ParticleSystemRenderMode.Billboard;
 
             ps.Play();
+            return ps;
         }
 
         // ---------------- 물고기 ----------------
@@ -340,6 +453,197 @@ namespace SonMat.Tank
             return best;
         }
 
+        // ---------------- 장식 (상점에서 추가) ----------------
+
+        void RestoreDecor()
+        {
+            decorRoot = new GameObject("Decor").transform;
+            decorRoot.SetParent(transform, false);
+
+            var args = System.Environment.GetCommandLineArgs();
+            if (System.Array.IndexOf(args, "-testReset") >= 0) DecorLayout.Clear();
+
+            var catalog = DecorCatalog.Load();
+            foreach (var p in DecorLayout.Load())
+            {
+                var entry = catalog.Find(p.decorId);
+                if (entry != null) CreateDecor(entry, p);
+            }
+
+            // 테스트: -testDecor id1,id2,... 를 자동 배치
+            int ti = System.Array.IndexOf(args, "-testDecor");
+            if (ti >= 0 && ti + 1 < args.Length)
+                foreach (var id in args[ti + 1].Split(','))
+                    if (catalog.Find(id.Trim()) != null) AddDecor(id.Trim(), save: false);
+
+            RebuildShelters();
+        }
+
+        DecorItem CreateDecor(DecorEntry entry, PlacedDecor placed)
+        {
+            var tex = Resources.Load<Texture2D>("Decor/" + entry.texture);
+            if (tex == null)
+            {
+                Debug.LogWarning($"[SonMat] 장식 텍스처 없음: Resources/Decor/{entry.texture}");
+                return null;
+            }
+            var go = new GameObject($"decor_{entry.id}_{placed.uid}");
+            go.transform.SetParent(decorRoot, false);
+            go.transform.position = new Vector3(placed.x, SandY(placed.x, placed.z), placed.z);
+            var item = go.AddComponent<DecorItem>();
+            item.Build(entry, placed, tex, decorShader, shadowShader, waterBottom);
+            item.SetFog(Mathf.Clamp01(placed.z / size.z) * maxDepthFog);
+            decor.Add(item);
+            return item;
+        }
+
+        /// <summary>상점에서 고른 장식을 빈 자리에 놓는다.</summary>
+        /// <param name="visibleRight01">화면 오른쪽이 UI로 가려질 때, 보이는 영역의 오른쪽 끝 (화면 폭 비율)</param>
+        public DecorItem AddDecor(string decorId, bool save = true, float visibleRight01 = 1f)
+        {
+            var entry = DecorCatalog.Load().Find(decorId);
+            if (entry == null) return null;
+            Vector2 xz = FindFreeSpot(entry, visibleRight01);
+            var placed = new PlacedDecor
+            {
+                uid = System.Guid.NewGuid().ToString("N").Substring(0, 10),
+                decorId = decorId, x = xz.x, z = xz.y, flip = Random.value < 0.5f,
+            };
+            var item = CreateDecor(entry, placed);
+            if (item == null) return null;
+            if (save) CommitDecor();
+            return item;
+        }
+
+        Vector2 FindFreeSpot(DecorEntry entry, float visibleRight01)
+        {
+            float maxScreenX = Screen.width * Mathf.Clamp01(visibleRight01) - 12f;
+            float w = entry.heightCm * 0.1f * Mathf.Max(entry.aspect, 0.05f);
+            float hx = Mathf.Max(size.x * 0.5f - w * 0.5f - 0.3f, 0f);
+            float tall01 = Mathf.InverseLerp(8f, 60f, entry.heightCm); // 키 큰 것은 뒤쪽
+            Vector2 best = new(0f, size.z * 0.6f);
+            float bestScore = float.MinValue;
+            for (int k = 0; k < 80; k++)
+            {
+                float x = Random.Range(-hx, hx);
+                float z = Mathf.Lerp(DecorMinZ, DecorMaxZ, Random.Range(tall01 * 0.55f, 1f));
+                // 상점 패널에 가려지는 자리는 피한다 (고르고 옮길 수 있게)
+                if (cam != null && visibleRight01 < 1f && cam.WorldToScreenPoint(new Vector3(x + w * 0.3f, FloorY, z)).x > maxScreenX)
+                    continue;
+                float score = 0f;
+                if (decor.Count > 0)
+                {
+                    score = float.MaxValue;
+                    foreach (var d in decor)
+                    {
+                        float gap = Mathf.Abs(x - d.Placed.x) - (w + d.WorldWidth) * 0.5f;
+                        gap += Mathf.Abs(z - d.Placed.z) * 0.35f; // 앞뒤로 떨어져 있으면 조금 겹쳐도 괜찮다
+                        score = Mathf.Min(score, gap);
+                    }
+                }
+                score += Random.value * 0.3f;
+                if (score > bestScore) { bestScore = score; best = new Vector2(x, z); }
+            }
+            return best;
+        }
+
+        float DecorMinZ => 1.2f;
+        float DecorMaxZ => size.z - 0.5f;
+
+        /// <summary>장식 위치를 바꾼다 (끌기 중 매 프레임). 저장은 CommitDecor.</summary>
+        public void MoveDecor(DecorItem item, float x, float z)
+        {
+            float hx = Mathf.Max(size.x * 0.5f - item.WorldWidth * 0.3f, 0f);
+            x = Mathf.Clamp(x, -hx, hx);
+            z = Mathf.Clamp(z, DecorMinZ, DecorMaxZ);
+            item.Placed.x = x;
+            item.Placed.z = z;
+            item.transform.position = new Vector3(x, SandY(x, z), z);
+            item.PlaceShadow();
+            item.SetFog(Mathf.Clamp01(z / size.z) * maxDepthFog);
+        }
+
+        public void FlipDecor(DecorItem item)
+        {
+            item.Placed.flip = !item.Placed.flip;
+            item.ApplyTransform();
+            CommitDecor();
+        }
+
+        /// <summary>크기를 factor배 바꾼다 (0.4~2.5배). 핀치 중에는 commit=false, 손을 떼면 CommitDecor.</summary>
+        public void ScaleDecor(DecorItem item, float factor, bool commit = true)
+        {
+            item.Placed.scale = Mathf.Clamp(item.Placed.Scale * factor, PlacedDecor.MinScale, PlacedDecor.MaxScale);
+            item.ApplyTransform();
+            MoveDecor(item, item.Placed.x, item.Placed.z); // 커져서 벽 밖으로 나가지 않게
+            if (commit) CommitDecor();
+        }
+
+        /// <summary>놓인 장식을 모두 치운다 (모래만 남김).</summary>
+        public void RemoveAllDecor()
+        {
+            foreach (var d in decor) if (d != null) Destroy(d.gameObject);
+            decor.Clear();
+            CommitDecor();
+        }
+
+        public void RemoveDecor(DecorItem item)
+        {
+            decor.Remove(item);
+            Destroy(item.gameObject);
+            CommitDecor();
+        }
+
+        /// <summary>배치를 저장하고 볼락형 은신처를 다시 계산한다.</summary>
+        public void CommitDecor()
+        {
+            var list = new List<PlacedDecor>();
+            foreach (var d in decor) if (d != null) list.Add(d.Placed);
+            DecorLayout.Save(list);
+            RebuildShelters();
+        }
+
+        void RebuildShelters()
+        {
+            rockSpots.Clear();
+            foreach (var d in decor)
+            {
+                if (d == null || !d.Entry.shelter) continue;
+                float y = FloorY + Mathf.Clamp(d.WorldHeight * 0.55f, 1.2f, 3.2f);
+                rockSpots.Add(new Vector3(d.Placed.x, y, Mathf.Max(d.Placed.z - 1.2f, SwimMin.z + 0.3f)));
+            }
+        }
+
+        /// <summary>화면 좌표에 있는 장식 (불투명한 부분, 가장 앞쪽). 없으면 null.</summary>
+        public DecorItem PickDecorAt(Vector2 screenPos)
+        {
+            if (cam == null) return null;
+            var ray = cam.ScreenPointToRay(screenPos);
+            DecorItem best = null;
+            float bestT = float.MaxValue;
+            foreach (var d in decor)
+            {
+                if (d == null) continue;
+                if (d.Raycast(ray, out float t) && t > 0f && t < bestT) { best = d; bestT = t; }
+            }
+            return best;
+        }
+
+        /// <summary>화면 좌표에서 바닥면(y = 바닥)과 만나는 점.</summary>
+        public bool FloorPointFromScreen(Vector2 screenPos, out Vector3 point)
+        {
+            point = default;
+            if (cam == null) return false;
+            var ray = cam.ScreenPointToRay(screenPos);
+            if (ray.direction.y > -1e-4f) return false;
+            float t = (FloorY - ray.origin.y) / ray.direction.y;
+            if (t <= 0f) return false;
+            point = ray.GetPoint(t);
+            return true;
+        }
+
+        public Vector3 WorldToScreen(Vector3 world) => cam != null ? cam.WorldToScreenPoint(world) : Vector3.zero;
+
         // ---------------- FishBrain용 질의 ----------------
 
         public Vector3 RandomSwimPoint(float bodyLength, float minHeight01, float maxHeight01)
@@ -360,6 +664,7 @@ namespace SonMat.Tank
                 idx = rockAssignment.Count % rockSpots.Count;
             else if (Random.value < 0.25f)
                 idx = (idx + 1 + Random.Range(0, rockSpots.Count - 1)) % rockSpots.Count;
+            idx %= rockSpots.Count; // 장식을 지워 은신처 수가 줄었을 수 있음
             rockAssignment[fish] = idx;
             return rockSpots[idx] + new Vector3(Random.Range(-1.5f, 1.5f), Random.Range(-0.6f, 0.8f), Random.Range(-0.6f, 0.6f));
         }
@@ -369,7 +674,9 @@ namespace SonMat.Tank
             float hx = size.x * 0.5f - bodyLength * 0.6f;
             // 기울어진 넙치가 바닥을 뚫지 않도록 몸 폭 절반만큼 띄움
             float lift = bodyLength * 0.22f * Mathf.Sin(flatfishTiltDeg * Mathf.Deg2Rad) + 0.05f;
-            return new Vector3(Mathf.Clamp(x, -hx, hx), FloorY + lift, Mathf.Clamp(z, SwimMin.z + 0.3f, SwimMax.z));
+            x = Mathf.Clamp(x, -hx, hx);
+            z = Mathf.Clamp(z, SwimMin.z + 0.3f, SwimMax.z);
+            return new Vector3(x, SandY(x, z) + lift, z);
         }
 
         /// <summary>수조 경계에 가까울수록 커지는 안쪽 방향 벡터.</summary>

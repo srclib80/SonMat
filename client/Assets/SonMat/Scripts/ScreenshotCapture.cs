@@ -22,6 +22,8 @@ namespace SonMat.Tank
                 if (args[i] == "-shotTimes") times = args[i + 1]; // 예: 5,5.1,5.2
             }
             if (path == null) return;
+            // 자동 확인 중에는 창이 포커스를 잃어도 멈추지 않게 (평소 앱 설정은 그대로)
+            Application.runInBackground = true;
 
             var go = new GameObject("ScreenshotCapture");
             Object.DontDestroyOnLoad(go);

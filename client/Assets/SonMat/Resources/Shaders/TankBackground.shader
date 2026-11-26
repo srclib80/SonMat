@@ -1,4 +1,4 @@
-// 수조 뒷벽: 수직 그라데이션 + 위에서 내려오는 빛줄기.
+// 수조 뒷벽: 수직 그라데이션 + 위에서 내려오는 빛줄기 + 바닥 쪽 물안개 + 좌우 비네트.
 Shader "SonMat/TankBackground"
 {
     Properties
@@ -8,6 +8,10 @@ Shader "SonMat/TankBackground"
         _RayColor ("Ray Color", Color) = (0.75,0.95,1,1)
         _RayIntensity ("Ray Intensity", Range(0,1)) = 0.28
         _RaySlant ("Ray Slant", Range(-1,1)) = 0.25
+        _Haze ("Floor Haze Color", Color) = (0.10,0.30,0.42,1)
+        _HazeY ("Floor Line (uv.y)", Range(0,1)) = 0.19
+        _HazeStrength ("Floor Haze Strength", Range(0,1)) = 0.55
+        _Vignette ("Side Vignette", Range(0,1)) = 0.22
     }
     SubShader
     {
@@ -22,8 +26,8 @@ Shader "SonMat/TankBackground"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
-            fixed4 _Top, _Bottom, _RayColor;
-            float _RayIntensity, _RaySlant;
+            fixed4 _Top, _Bottom, _RayColor, _Haze;
+            float _RayIntensity, _RaySlant, _HazeY, _HazeStrength, _Vignette;
 
             struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 
@@ -52,6 +56,12 @@ Shader "SonMat/TankBackground"
                 rays *= smoothstep(0.15, 1.0, y);            // 위쪽일수록 강하게
                 rays *= 0.75 + 0.25 * sin(_Time.y * 0.8 + x * 3.0); // 일렁임
                 col += _RayColor.rgb * rays * _RayIntensity;
+                // 모래와 만나는 선 위쪽으로 옅은 물안개 (먼 바닥이 물에 묻혀 보이게)
+                float haze = 1.0 - smoothstep(_HazeY, _HazeY + 0.22, y);
+                col = lerp(col, _Haze.rgb, haze * _HazeStrength);
+                // 좌우 가장자리 어둡게 (보이는 영역은 가운데 약 45%)
+                float vx = saturate(abs(i.uv.x - 0.5) / 0.24);
+                col *= 1.0 - _Vignette * pow(vx, 2.2);
                 return fixed4(col, 1);
             }
             ENDCG

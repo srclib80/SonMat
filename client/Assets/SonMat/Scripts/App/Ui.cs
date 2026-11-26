@@ -227,7 +227,7 @@ namespace SonMat.App
     /// <summary>시안 SVG 아이콘을 Painter2D 로 그린다 (24×24 좌표계).</summary>
     public class Icon : VisualElement
     {
-        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame }
+        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame, Shop, Trash, Flip, Coral, Chevron }
 
         readonly Kind kind;
         Color color;
@@ -344,6 +344,34 @@ namespace SonMat.App
                     break;
                 case Kind.Frame:
                     Line(3, 8, 3, 3, 8, 3); Line(16, 3, 21, 3, 21, 8); Line(21, 16, 21, 21, 16, 21); Line(8, 21, 3, 21, 3, 16);
+                    break;
+                case Kind.Shop: // 쇼핑백
+                    Poly(5, 8, 19, 8, 20, 20, 4, 20);
+                    p.BeginPath();
+                    p.MoveTo(V(9, 10));
+                    p.LineTo(V(9, 6.5f));
+                    p.BezierCurveTo(V(9, 4.5f), V(10.3f, 3.5f), V(12, 3.5f));
+                    p.BezierCurveTo(V(13.7f, 3.5f), V(15, 4.5f), V(15, 6.5f));
+                    p.LineTo(V(15, 10));
+                    p.Stroke();
+                    break;
+                case Kind.Trash:
+                    Line(4, 7, 20, 7); Line(9.5f, 7, 10, 4, 14, 4, 14.5f, 7);
+                    Poly(6, 7, 18, 7, 17, 20, 7, 20);
+                    Line(10, 11, 10, 16.5f); Line(14, 11, 14, 16.5f);
+                    break;
+                case Kind.Flip: // 좌우 뒤집기
+                    Line(12, 3, 12, 21);
+                    Poly(9, 7, 9, 17, 3, 17);
+                    Poly(15, 7, 15, 17, 21, 17);
+                    break;
+                case Kind.Chevron: // 오른쪽 꺾쇠 (접기)
+                    Line(9, 5, 16, 12, 9, 19);
+                    break;
+                case Kind.Coral: // 가지산호
+                    Line(12, 21, 12, 9); Line(12, 15, 7, 10, 7, 5); Line(12, 13, 17, 8, 17, 4);
+                    Line(7, 10, 4, 8); Line(17, 8, 20, 6); Line(12, 9, 10, 5); Line(12, 9, 14, 6);
+                    Line(6, 21, 18, 21);
                     break;
             }
         }
