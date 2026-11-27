@@ -129,15 +129,17 @@ namespace SonMat.App
             tNext2 = Ui.Text(card, "", 13, Ui.Ink);
 
             // 오른쪽: 날씨 카드
-            var wc = Ui.Box(layer).Abs(float.NaN, cardTop, m).W(portrait ? 148 : 176).Col().R(16).Bg(Ui.A(Ui.Glass, 0.8f)).Bd(1, Ui.GlassBorder).P(12, 14).Ignore();
+            var wc = Ui.Box(layer).Abs(float.NaN, cardTop, m).W(portrait ? 148 : 206).Col().R(16).Bg(Ui.A(Ui.Glass, 0.8f)).Bd(1, Ui.GlassBorder).P(12, 14).Ignore();
             var tRow = Ui.Box(wc).Row();
             wTemp = Ui.Text(tRow, "-", 26, Ui.Ink, true);
             Ui.Spacer(tRow, 8);
             wDesc = Ui.Text(portrait ? wc : tRow, "", 14, Ui.Ink, true); // 세로 화면은 폭이 좁아 아래 줄로
             Ui.Spacer(wc, 6);
             wWind = Ui.Text(wc, "", 13, Ui.Ink);
+            wWind.style.whiteSpace = WhiteSpace.Normal;
             Ui.Spacer(wc, 2);
             wWave = Ui.Text(wc, "", 13, Ui.Ink);
+            wWave.style.whiteSpace = WhiteSpace.Normal;
             Ui.Spacer(wc, 2);
             wHum = Ui.Text(wc, "", 12, Ui.Sub);
 
@@ -170,6 +172,10 @@ namespace SonMat.App
             if (th != null && float.TryParse(th, NumberStyles.Float, CultureInfo.InvariantCulture, out var hr)) scene.ForceHour = hr;
             var tl = AppConfig.Arg("-testLunar");
             if (tl != null && int.TryParse(tl, out var ld)) scene.ForceLunarDay = ld;
+            var tw = AppConfig.Arg("-testWave");
+            if (tw != null && float.TryParse(tw, NumberStyles.Float, CultureInfo.InvariantCulture, out var wh)) scene.ForceWaveH = wh;
+            var tws = AppConfig.Arg("-testWind");
+            if (tws != null && float.TryParse(tws, NumberStyles.Float, CultureInfo.InvariantCulture, out var ws)) scene.ForceWind = ws;
         }
 
         void UpdateTide()
@@ -405,8 +411,8 @@ namespace SonMat.App
             {
                 wTemp.text = w.temp > -100 ? $"{Mathf.RoundToInt(w.temp)}°" : "-";
                 wDesc.text = WeatherName(w);
-                wWind.text = $"바람  {WindName(w.wind_dir)} {w.wind_speed.ToString("0.0", CultureInfo.InvariantCulture)}m/s";
-                wWave.text = w.wave_height > -100 ? $"파고  {w.wave_height.ToString("0.0", CultureInfo.InvariantCulture)}m" : "";
+                wWind.text = $"바람  {WindName(w.wind_dir)} {w.wind_speed.ToString("0.0", CultureInfo.InvariantCulture)}m/s{(portrait ? "\n" : " · ")}{TideScene.WindStrengthName(w.wind_speed)}";
+                wWave.text = w.wave_height > -100 ? $"파고  {w.wave_height.ToString("0.0", CultureInfo.InvariantCulture)}m · {TideScene.SeaStateName(w.wave_height)}" : "";
                 wHum.text = w.humidity > -100 ? $"습도 {Mathf.RoundToInt(w.humidity)}%" : "";
             }
             string src = c.tide?.source == "Open-Meteo" ? "조위: Open-Meteo 추정 (참고용)" : $"조위: {c.tide?.source}";

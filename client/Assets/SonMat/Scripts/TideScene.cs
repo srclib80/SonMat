@@ -26,7 +26,14 @@ namespace SonMat.Tank
         Mesh frontMesh;
         readonly List<Vector3> frontVerts = new();
         readonly List<Material> decorMats = new();
-        ParticleSystem rain, snow, streaks;
+        ParticleSystem rain, snow, streaks, spray;
+        readonly List<float> decorSway = new();                 // decorMats 와 같은 순서, 기본 흔들림
+        readonly List<Vector3> sprayRocks = new();              // 파도가 부딪히는 바위 (x, z, 높이)
+        readonly List<float> sprayLastPhase = new();
+        Material staffMat;
+        float staffBottom;
+        float unitsPerM = 1f;   // 화면 단위 / 실제 m (눈금 막대·물높이·파도에 같이 쓴다)
+        float tideRangeM = 1.8f;
 
         Conditions data;
         float camY = CamYLand, viewTopY = 8f;
@@ -41,6 +48,18 @@ namespace SonMat.Tank
         public string ForceWeather;
         public float? ForceHour;
         public int? ForceLunarDay;
+        public float? ForceWaveH, ForceWind; // -testWave m, -testWind m/s
+
+        /// <summary>파고 표현 (m 기준).</summary>
+        public static string SeaStateName(float waveH) =>
+            waveH < 0.5f ? "잔잔" : waveH < 1.5f ? "보통" : waveH < 3f ? "높음" : "매우 높음";
+
+        /// <summary>기상청 바람 세기 구분 (m/s).</summary>
+        public static string WindStrengthName(float ms) =>
+            ms < 4f ? "약함" : ms < 9f ? "약간 강함" : ms < 14f ? "강함" : "매우 강함";
+
+        /// <summary>파고 → 바다 상태 0(잔잔)..1(폭풍)</summary>
+        static float SeaState(float waveH) => Mathf.Clamp01(Mathf.Sqrt(Mathf.Max(waveH, 0f) / 3.5f));
 
         public bool Visible => root != null && root.gameObject.activeSelf;
         public Conditions Data => data;
@@ -244,6 +263,23 @@ namespace SonMat.Tank
             rain = MakeParticles("Rain", 5000);
             snow = MakeParticles("Snow", 6000);
             streaks = MakeParticles("WindStreaks", 300);
+            spray = MakeParticles("Spray", 1500);
+            {
+                var main = spray.main;
+                main.gravityModifier = 1.1f;
+                main.startLifetime = new ParticleSystem.MinMaxCurve(0.7f, 1.5f);
+                var col = spray.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                          new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.8f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                col.color = g;
+                var sz = spray.sizeOverLifetime;
+                sz.enabled = true;
+                sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.6f, 1f, 1.6f));
+                spray.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.Billboard;
+                spray.Play();
+            }
 
             root.gameObject.SetActive(false);
         }
@@ -389,6 +425,8 @@ namespace SonMat.Tank
             mat.SetFloat("_SwayPhase", Random.Range(0f, 6f));
             mat.SetFloat("_CausticStrength", 0f);
             decorMats.Add(mat);
+            decorSway.Add(sway);
+            if (id.StartsWith("rock")) { sprayRocks.Add(new Vector3(x, z, height)); sprayLastPhase.Add(0f); }
             var go = new GameObject("Decor_" + id);
             go.transform.SetParent(root, false);
             go.transform.localPosition = new Vector3(x, BedY(x, z) - height * 0.08f, z);
@@ -413,13 +451,16 @@ namespace SonMat.Tank
             var mesh = new Mesh();
             float w = 0.16f;
             mesh.SetVertices(new List<Vector3> { new(-w, 0, 0), new(w, 0, 0), new(-w, h, 0), new(w, h, 0) });
-            mesh.SetUVs(0, new List<Vector2> { new(0, 0), new(1, 0), new(0, h / 4f), new(1, h / 4f) });
+            mesh.SetUVs(0, new List<Vector2> { new(0, 0), new(1, 0), new(0, h), new(1, h) }); // v = 높이(단위), 눈금 간격은 매 프레임 실제 m 에 맞춘다
             mesh.SetTriangles(new[] { 0, 2, 1, 1, 2, 3 }, 0);
             var mat = new Material(Shader.Find("SonMat/DecorUnlit"));
             mat.SetTexture("_MainTex", tex);
             mat.SetFloat("_Height", h);
             mat.SetFloat("_CausticStrength", 0f);
             decorMats.Add(mat);
+            decorSway.Add(0f);
+            staffMat = mat;
+            staffBottom = bottom;
             var go = new GameObject("TideStaff");
             go.transform.SetParent(root, false);
             go.transform.localPosition = new Vector3(x, bottom, z);
@@ -478,6 +519,8 @@ namespace SonMat.Tank
                 case "wind": precip = "none"; cloud = 0.4f; wind = 13f; windDir = 280f; waveH = 2f; break;
                 case "clear": precip = "none"; cloud = 0.05f; wind = 1.5f; waveH = 0.2f; break;
             }
+            if (ForceWaveH.HasValue) waveH = ForceWaveH.Value;
+            if (ForceWind.HasValue) wind = ForceWind.Value;
             // 바람 동서 성분 (+ 면 화면 오른쪽으로 분다: 서풍). 풍향은 '불어오는' 방향.
             float u = -Mathf.Sin(windDir * Mathf.Deg2Rad) * wind;
             if (Mathf.Abs(u) < wind * 0.35f) u = Mathf.Sign(u == 0 ? 1 : u) * wind * 0.35f; // 남·북풍도 조금은 옆으로 보이게
@@ -555,8 +598,18 @@ namespace SonMat.Tank
                                      day * (1f - overcast));
 
             // ---- 물높이
+            // 실제 m ↔ 화면 단위: 오늘 조차가 물높이 범위(LowY..HighY)를 채우게 하되, 조차가 아주 작은 곳(동해)이나
+            // 아주 큰 곳(서해)도 눈금·파도와 비율이 맞도록 배율을 제한한다.
+            if (data?.tide != null && ((data.tide.extremes?.Length ?? 0) > 0 || (data.tide.h?.Length ?? 0) > 0))
+            {
+                DayRange(data, now, out float lo, out float hi);
+                tideRangeM = Mathf.Max((hi - lo) / 100f, 0.05f);
+            }
+            else tideRangeM = 1.8f;
+            unitsPerM = Mathf.Clamp((HighY - LowY) / tideRangeM, 0.45f, 2.4f);
+            float LevelYAt(float l01) => (LowY + HighY) * 0.5f + (l01 - 0.5f) * tideRangeM * unitsPerM;
             float lvl01 = ForceLevel01 ?? Level01(data, now);
-            float targetY = Mathf.Lerp(LowY, HighY, lvl01);
+            float targetY = ForceLevel01.HasValue ? Mathf.Lerp(LowY, HighY, lvl01) : LevelYAt(lvl01);
             levelY = Mathf.SmoothDamp(levelY, targetY, ref levelVel, 1.2f);
             water.localPosition = new Vector3(0f, levelY, 0f);
             UpdateWaterFront();
@@ -565,14 +618,29 @@ namespace SonMat.Tank
             float wetTop = levelY;
             if (ForceLevel01 == null && data != null)
                 for (int k = 1; k <= 6; k++)
-                    wetTop = Mathf.Max(wetTop, Mathf.Lerp(LowY, HighY, Level01(data, now - k * 1800)));
+                    wetTop = Mathf.Max(wetTop, LevelYAt(Level01(data, now - k * 1800)));
             else wetTop = Mathf.Max(levelY, levelY + 0.8f * (1f - lvl01));
 
-            float amp = Mathf.Clamp(0.05f + waveH * 0.12f + wind * 0.012f, 0.05f, 0.5f);
+            // ---- 파도: 높이는 실제 파고를 눈금 막대와 같은 배율로 (너울 반높이 = 파고/2),
+            //      길이·속도·물가에 밀려오는 높이·부서지는 파도는 바다 상태로.
+            float sea = SeaState(waveH);
+            float amp = Mathf.Clamp(waveH * 0.5f * unitsPerM * 0.9f, 0.015f, 1.7f);
+            float freq = Mathf.Lerp(1.7f, 0.5f, sea);                         // 잔잔하면 짧은 물결, 거칠면 긴 너울
+            float speed = Mathf.Sqrt(freq) * (0.8f + Mathf.Min(wind, 20f) * 0.045f); // 바람이 셀수록 빠르게
+            float runup = Mathf.Clamp(waveH * 0.3f * unitsPerM + 0.03f, 0.03f, 1.3f);
+            float surgeW = Mathf.Lerp(1.1f, 0.6f, sea);                       // 큰 파도는 주기가 길다
+            float shoreX = ShoreX(levelY);
+            float bedSlope = Mathf.Max(0.15f, (BedY(shoreX + 0.5f, 0f) - BedY(shoreX - 0.5f, 0f)));
             waterMat.SetFloat("_Level", levelWorld);
             waterMat.SetFloat("_Amp", amp);
+            waterMat.SetFloat("_Freq", freq);
+            waterMat.SetFloat("_Speed", speed);
+            waterMat.SetFloat("_Sea", sea);
+            waterMat.SetFloat("_Runup", runup);
+            waterMat.SetFloat("_SurgeW", surgeW);
+            waterMat.SetFloat("_BedSlope", bedSlope);
             waterMat.SetFloat("_Dir", Mathf.Sign(u));
-            waterMat.SetFloat("_Choppy", Mathf.Clamp01((wind - 4f) / 10f));
+            waterMat.SetFloat("_Choppy", Mathf.Clamp01((wind - 2f) / 12f));
             waterMat.SetFloat("_ShoreX", rootPos.x + ShoreX(levelY));
             waterMat.SetFloat("_ShoreSlope", ShoreSlope);
             waterMat.SetFloat("_Light", light);
@@ -588,15 +656,73 @@ namespace SonMat.Tank
             bedMat.SetFloat("_WaterY", levelWorld);
             bedMat.SetFloat("_WetY", rootPos.y + wetTop + 0.15f);
             bedMat.SetVector("_SunDir", sunDir);
-            foreach (var m in decorMats)
+            for (int i = 0; i < decorMats.Count; i++)
             {
-                m.SetColor("_Tint", new Color(light, light, light * 1.02f, 1f));
+                decorMats[i].SetColor("_Tint", new Color(light, light, light * 1.02f, 1f));
+                if (decorSway[i] > 0f) decorMats[i].SetFloat("_Sway", decorSway[i] * (0.5f + sea * 2.6f)); // 파도가 셀수록 해초가 크게 흔들린다
+            }
+            if (staffMat != null)
+            {
+                // 눈금 한 칸 = 실제 50cm, 오늘 간조 높이에 칸 경계를 맞춘다
+                float sc = 1f / (4f * unitsPerM);
+                staffMat.mainTextureScale = new Vector2(1f, sc);
+                staffMat.mainTextureOffset = new Vector2(0f, -(LevelYAt(0f) - staffBottom) * sc);
             }
 
             // ---- 비·눈·바람 줄기
             UpdateRain(precip == "rain" || precip == "sleet" ? Mathf.Clamp(rainMm, 0.3f, 15f) : 0f, u, light);
             UpdateSnow(precip == "snow" || precip == "sleet" ? Mathf.Clamp(rainMm, 0.3f, 5f) * (precip == "sleet" ? 0.5f : 1f) : 0f, u, light);
             UpdateStreaks(wind, u, light);
+            UpdateSpray(sea, runup, surgeW, u, light, shoreX);
+        }
+
+        /// <summary>
+        /// 거친 날 물보라: 밀려온 파도가 가장 높이 올라올 때 물가·바위·눈금 막대에서 튄다.
+        /// 물결 위상은 TideWater 셰이더의 surge01(z, t) 과 같은 식.
+        /// </summary>
+        void UpdateSpray(float sea, float runup, float surgeW, float u, float light, float shoreX)
+        {
+            if (sea < 0.3f) return;
+            if (!spray.isPlaying) spray.Play(); // 숨겨져 있다가 켜지면 멈춰 있을 수 있다
+            float t = Time.timeSinceLevelLoad;
+            float k = Mathf.InverseLerp(0.3f, 1f, sea);
+            float top = levelY + runup; // 밀려온 물 꼭대기 높이
+
+            void Burst(float x, float y, float z, float width, int count)
+            {
+                var ep = new ParticleSystem.EmitParams();
+                for (int i = 0; i < count; i++)
+                {
+                    ep.position = root.TransformPoint(new Vector3(x + Random.Range(-width, width), y + Random.Range(-0.1f, 0.2f), z - 0.3f + Random.Range(-0.3f, 0.3f)));
+                    float up = Random.Range(2f, 3.5f + 5f * k);
+                    ep.velocity = new Vector3(Random.Range(-1.2f, 1.2f) - 1.0f + u * 0.08f, up, Random.Range(-0.6f, 0.2f));
+                    ep.startSize = Random.Range(0.12f, 0.3f + 0.35f * k);
+                    float b = Mathf.Max(light, 0.85f);
+                    ep.startColor = new Color(0.97f * b, 0.98f * b, b, Random.Range(0.75f, 1f));
+                    spray.Emit(ep, 1);
+                }
+            }
+
+            // 물가: 파도가 밀려 올라오는 동안 계속 부서지며 튄다 (z 를 따라 몇 군데)
+            for (int j = 0; j < 4; j++)
+            {
+                float z = 0.2f + j * 0.9f;
+                float s01 = 0.5f + 0.5f * Mathf.Sin(t * surgeW + z * 0.3f);
+                float rate = s01 < 0.55f ? 0f : (60f + 320f * k) * (s01 - 0.55f) / 0.45f;
+                int n = Mathf.FloorToInt(rate * Time.deltaTime + Random.value);
+                if (n > 0) Burst(shoreX + ShoreSlope * z - 0.3f + runup * s01 / 0.5f * 0.5f, levelY + runup * s01, z, 0.8f, n);
+            }
+            // 바위·눈금 막대: 물 꼭대기가 바위 중간쯤에 걸려 있을 때
+            for (int i = 0; i < sprayRocks.Count; i++)
+            {
+                var r = sprayRocks[i];
+                float baseY = BedY(r.x, r.y), rockTop = baseY + r.z * 0.85f;
+                if (top < baseY + 0.1f || levelY - runup > rockTop) { sprayLastPhase[i] = 0f; continue; }
+                float ph = Mathf.Repeat(t * surgeW + r.y * 0.3f, Mathf.PI * 2f);
+                if (sprayLastPhase[i] < Mathf.PI * 0.5f && ph >= Mathf.PI * 0.5f)
+                    Burst(r.x - r.z * 0.25f, Mathf.Min(top, rockTop), r.y, r.z * 0.3f, Mathf.RoundToInt(15 + 60 * k));
+                sprayLastPhase[i] = ph;
+            }
         }
 
         void FitCamera()
@@ -697,7 +823,7 @@ namespace SonMat.Tank
             r.renderMode = ParticleSystemRenderMode.Stretch;
             r.velocityScale = 0.35f;
             r.lengthScale = 2f;
-            SetRate(streaks, wind < 5f ? 0f : Mathf.Lerp(4f, 40f, Mathf.Clamp01((wind - 5f) / 10f)));
+            SetRate(streaks, wind < 3f ? 0f : Mathf.Lerp(3f, 50f, Mathf.Clamp01((wind - 3f) / 12f)));
         }
     }
 }
