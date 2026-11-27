@@ -13,6 +13,7 @@ API
   GET  /health
   POST /v1/catches                 multipart "image"  (헤더 X-SonMat-Token)
   GET  /v1/catches/{id}/cutout.png                    (헤더 X-SonMat-Token)
+  GET  /v1/conditions?lat=&lon=                       날씨·조위·물때 (헤더 X-SonMat-Token)
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 
+from sonmat_ml import conditions as cond
 from sonmat_ml.classify import SPECIES, SpeciesClassifier
 from sonmat_ml.orient import orient_cutout
 from sonmat_ml.segment import FishSegmenter
@@ -77,6 +79,16 @@ def _startup() -> None:
 def auth(x_sonmat_token: str = Header(default="")) -> None:
     if not TOKEN or not secrets.compare_digest(x_sonmat_token, TOKEN):
         raise HTTPException(status_code=401, detail="invalid token")
+
+
+@app.get("/v1/conditions", dependencies=[Depends(auth)])
+def get_conditions(lat: float, lon: float) -> dict:
+    if not (32.0 <= lat <= 39.5 and 123.0 <= lon <= 132.5):
+        raise HTTPException(status_code=400, detail="우리나라 바다 근처 좌표만 지원해요")
+    try:
+        return cond.conditions(lat, lon)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"날씨·물때 자료를 받지 못했어요: {e}")
 
 
 @app.get("/health")
