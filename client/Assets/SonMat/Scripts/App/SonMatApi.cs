@@ -82,8 +82,85 @@ namespace SonMat.App
         public bool Ok => status == "ok";
     }
 
+    // ---- 날씨·물때 (GET /v1/conditions, ml/src/sonmat_ml/conditions.py) ----
+
+    [Serializable]
+    public class WeatherNow
+    {
+        public float temp = -999;        // °C
+        public string precip = "none";   // none | rain | sleet | snow
+        public float rain_mm;
+        public float cloud;              // 0~1
+        public float wind_speed;         // m/s
+        public float wind_dir;           // 불어오는 방향 (도, 북=0)
+        public float humidity = -999;
+        public bool lightning;
+        public float wave_height = -999; // m
+        public string source;
+    }
+
+    [Serializable]
+    public class TideExtreme
+    {
+        public long t;      // unix 초
+        public float h;     // cm
+        public string type; // high | low
+        public bool High => type == "high";
+    }
+
+    [Serializable]
+    public class TideData
+    {
+        public string source;
+        public string datum;   // 기본수준면 | 평균해면
+        public string station;
+        public long[] t;
+        public float[] h;      // cm
+        public TideExtreme[] extremes;
+    }
+
+    [Serializable]
+    public class Mulddae
+    {
+        public string name;   // 7물, 조금, 무시 ...
+        public string system; // 7물때식 | 8물때식
+        public string tag;    // 사리 | 조금 무렵 | ""
+    }
+
+    [Serializable]
+    public class Conditions
+    {
+        public long now;
+        public float lat, lon;
+        public WeatherNow weather;
+        public TideData tide;
+        public int lunar_day;
+        public Mulddae mulddae;
+        public string[] errors;
+    }
+
     public static class SonMatApi
     {
+        public static IEnumerator GetConditions(float lat, float lon, Action<Conditions> onDone, Action<string> onError)
+        {
+            string baseUrl = AppConfig.ServerUrl.TrimEnd('/');
+            if (string.IsNullOrEmpty(baseUrl)) { onError("서버 주소가 설정되지 않았어요"); yield break; }
+            string url = $"{baseUrl}/v1/conditions?lat={lat.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}&lon={lon.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)}";
+            using var req = UnityWebRequest.Get(url);
+            req.SetRequestHeader("X-SonMat-Token", AppConfig.Token);
+            req.timeout = 40;
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                onError(req.responseCode == 401 ? "서버 접근 토큰이 맞지 않아요" : $"날씨·물때를 받지 못했어요 ({req.error})");
+                yield break;
+            }
+            Conditions c;
+            try { c = JsonUtility.FromJson<Conditions>(req.downloadHandler.text); }
+            catch (Exception e) { onError("날씨·물때 응답을 읽지 못했어요: " + e.Message); yield break; }
+            onDone(c);
+        }
+
         public static IEnumerator UploadCatch(byte[] jpg, Action<CatchResult> onDone, Action<string> onError, Action<float> onUpload = null)
         {
             string baseUrl = AppConfig.ServerUrl.TrimEnd('/');
@@ -92,7 +169,7 @@ namespace SonMat.App
             var form = new List<IMultipartFormSection> { new MultipartFormFileSection("image", jpg, "catch.jpg", "image/jpeg") };
             using var req = UnityWebRequest.Post(baseUrl + "/v1/catches", form);
             req.SetRequestHeader("X-SonMat-Token", AppConfig.Token);
-            req.timeout = 60;
+            req.timeout = 120; // CPU 추론은 PC가 바쁘면 1분을 넘기기도 한다
             var op = req.SendWebRequest();
             while (!op.isDone) { onUpload?.Invoke(req.uploadProgress); yield return null; }
             onUpload?.Invoke(1f);

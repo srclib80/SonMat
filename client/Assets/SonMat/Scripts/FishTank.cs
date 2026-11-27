@@ -42,6 +42,7 @@ namespace SonMat.Tank
         Transform decorRoot;
         Shader decorShader, shadowShader;
         Camera cam;
+        TankFocus focus;
         Shader fishShader;
         Transform fishRoot;
         readonly List<FishInfo> fishes = new();
@@ -56,7 +57,15 @@ namespace SonMat.Tank
 
         void Start()
         {
-            if (Application.isMobilePlatform) Screen.orientation = ScreenOrientation.LandscapeLeft;
+            if (Application.isMobilePlatform)
+            {
+                // 가로·세로 모두 지원 (거꾸로 든 세로는 제외)
+                Screen.autorotateToPortrait = true;
+                Screen.autorotateToPortraitUpsideDown = false;
+                Screen.autorotateToLandscapeLeft = true;
+                Screen.autorotateToLandscapeRight = true;
+                Screen.orientation = ScreenOrientation.AutoRotation;
+            }
 
             SwimMin = new Vector3(-size.x * 0.5f, FloorY + 0.4f, 0.6f); // 자갈 둔덕 위로
             SwimMax = new Vector3(size.x * 0.5f, size.y * 0.5f - 0.6f, size.z - 0.6f);
@@ -73,7 +82,28 @@ namespace SonMat.Tank
             IsReady = true;
         }
 
-        void LateUpdate() => FitCamera();
+        // ---- 세로 화면 ----
+        /// <summary>세로 화면에서 보이는 수조 폭 (유리면 기준 월드 단위).</summary>
+        public float PortraitViewWidth = 12f;
+        /// <summary>세로 화면에서 위·아래 UI 가 덮는 비율 (화면 높이 기준). 수조를 남는 영역 가운데에 둔다.</summary>
+        public float PortraitTopInset01 = 0.15f, PortraitBottomInset01 = 0.12f;
+        /// <summary>세로 화면 좌우 둘러보기 위치 (월드 x).</summary>
+        public float PanX;
+        /// <summary>세로 화면이면 보이는 반너비, 가로 화면이면 0.</summary>
+        public float PortraitViewHalfW { get; private set; }
+        public bool IsPortrait => cam != null && cam.aspect < 1f;
+
+        /// <summary>화면에서 손가락이 dx 픽셀 움직인 만큼 수조를 반대로 민다 (세로 화면).</summary>
+        public void PanByPixels(float dxPixels)
+        {
+            if (!IsPortrait || Screen.width <= 0) return;
+            PanX -= dxPixels / Screen.width * PortraitViewWidth;
+        }
+
+        /// <summary>false 면 다른 화면(물때)이 카메라를 쓰는 중이라 건드리지 않는다.</summary>
+        public bool OwnsCamera { get; set; } = true;
+
+        void LateUpdate() { if (OwnsCamera) FitCamera(); }
 
         // ---------------- 카메라 ----------------
 
@@ -90,6 +120,8 @@ namespace SonMat.Tank
             cam.fieldOfView = cameraFov;
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 200f;
+            focus = cam.gameObject.GetComponent<TankFocus>() ?? cam.gameObject.AddComponent<TankFocus>();
+            focus.Init(LoadShader("SonMat/FocusLight"), cam.transform);
             FitCamera();
         }
 
@@ -97,13 +129,50 @@ namespace SonMat.Tank
         void FitCamera()
         {
             if (cam == null) return;
-            float halfV = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+            float halfV = Mathf.Tan(cameraFov * 0.5f * Mathf.Deg2Rad); // cam.fieldOfView 는 따라가기 확대로 바뀌므로 기본값으로 계산
             float halfH = halfV * cam.aspect;
-            float distW = size.x * 0.5f / halfH;
-            float distH = size.y * 0.5f / halfV;
-            float dist = Mathf.Max(distW, distH); // 수조 앞면 전체가 보이도록 (남는 쪽은 배경이 채움)
-            cam.transform.SetPositionAndRotation(new Vector3(0f, 0.6f, -dist), Quaternion.Euler(2.5f, 0f, 0f));
+            Vector3 basePos;
+            float dist, limitHalfW;
+            if (cam.aspect >= 1f)
+            {
+                float distW = size.x * 0.5f / halfH;
+                float distH = size.y * 0.5f / halfV;
+                dist = Mathf.Max(distW, distH); // 수조 앞면 전체가 보이도록 (남는 쪽은 배경이 채움)
+                basePos = new Vector3(0f, 0.6f, -dist);
+                limitHalfW = dist * halfH;
+                PortraitViewHalfW = 0f;
+            }
+            else
+            {
+                // 세로 화면: 수조 가운데 일부를 크게 보여 주고 좌우로 밀어서 둘러본다.
+                // 위·아래 UI 가 가리는 부분을 피해 수조 높이 가운데가 남는 영역 가운데에 오게.
+                float viewHalfW = PortraitViewWidth * 0.5f;
+                dist = viewHalfW / halfH;
+                float H = 2f * dist * halfV;
+                float freeCenter01 = (PortraitTopInset01 + (1f - PortraitBottomInset01)) * 0.5f; // 위에서부터
+                float yCenter = -(0.5f - freeCenter01) * H + 3.0f; // 바닥 단면이 너무 크게 보이지 않게 조금 올려 본다
+                limitHalfW = size.x * 0.5f + 0.6f;
+                PanX = Mathf.Clamp(PanX, -(limitHalfW - viewHalfW), limitHalfW - viewHalfW);
+                basePos = new Vector3(PanX, yCenter + dist * Mathf.Tan(2.5f * Mathf.Deg2Rad), -dist);
+                PortraitViewHalfW = viewHalfW;
+            }
+            cam.transform.SetPositionAndRotation(basePos, Quaternion.Euler(2.5f, 0f, 0f));
+            cam.fieldOfView = cameraFov;
+            cam.farClipPlane = 200f;
+            if (focus != null) focus.Apply(cam, basePos, cameraFov, dist, limitHalfW);
+            cam.backgroundColor = cam.aspect >= 1f ? waterBottom : waterTop; // 세로 화면은 뒷벽 위쪽이 보여서 위쪽 물빛으로
         }
+
+        // ---------------- 물고기 따라가기 ----------------
+
+        /// <summary>지금 따라가는 물고기 (없으면 null).</summary>
+        public FishInfo FocusedFish => focus != null ? focus.Target : null;
+
+        /// <summary>카메라가 이 물고기를 확대해 따라가고, 햇살이 비춘다.</summary>
+        public void FocusFish(FishInfo fish) { if (focus != null) focus.Focus(fish); }
+
+        /// <summary>따라가기 끝. instant 면 확대를 바로 되돌린다.</summary>
+        public void ClearFocus(bool instant = false) { if (focus != null) focus.Clear(instant); }
 
         // ---------------- 환경 ----------------
 
@@ -499,11 +568,11 @@ namespace SonMat.Tank
 
         /// <summary>상점에서 고른 장식을 빈 자리에 놓는다.</summary>
         /// <param name="visibleRight01">화면 오른쪽이 UI로 가려질 때, 보이는 영역의 오른쪽 끝 (화면 폭 비율)</param>
-        public DecorItem AddDecor(string decorId, bool save = true, float visibleRight01 = 1f)
+        public DecorItem AddDecor(string decorId, bool save = true, float visibleRight01 = 1f, float visibleBottom01 = 0f)
         {
             var entry = DecorCatalog.Load().Find(decorId);
             if (entry == null) return null;
-            Vector2 xz = FindFreeSpot(entry, visibleRight01);
+            Vector2 xz = FindFreeSpot(entry, visibleRight01, visibleBottom01);
             var placed = new PlacedDecor
             {
                 uid = System.Guid.NewGuid().ToString("N").Substring(0, 10),
@@ -515,21 +584,28 @@ namespace SonMat.Tank
             return item;
         }
 
-        Vector2 FindFreeSpot(DecorEntry entry, float visibleRight01)
+        Vector2 FindFreeSpot(DecorEntry entry, float visibleRight01, float visibleBottom01)
         {
             float maxScreenX = Screen.width * Mathf.Clamp01(visibleRight01) - 12f;
+            float maxScreenY = Screen.height * (1f - visibleBottom01) - 12f; // 아래쪽 패널(세로 화면 상점)에 가리는 높이
             float w = entry.heightCm * 0.1f * Mathf.Max(entry.aspect, 0.05f);
             float hx = Mathf.Max(size.x * 0.5f - w * 0.5f - 0.3f, 0f);
             float tall01 = Mathf.InverseLerp(8f, 60f, entry.heightCm); // 키 큰 것은 뒤쪽
-            Vector2 best = new(0f, size.z * 0.6f);
+            Vector2 best = new(IsPortrait ? PanX : 0f, size.z * 0.6f);
             float bestScore = float.MinValue;
             for (int k = 0; k < 80; k++)
             {
                 float x = Random.Range(-hx, hx);
                 float z = Mathf.Lerp(DecorMinZ, DecorMaxZ, Random.Range(tall01 * 0.55f, 1f));
                 // 상점 패널에 가려지는 자리는 피한다 (고르고 옮길 수 있게)
-                if (cam != null && visibleRight01 < 1f && cam.WorldToScreenPoint(new Vector3(x + w * 0.3f, FloorY, z)).x > maxScreenX)
-                    continue;
+                if (cam != null)
+                {
+                    // 화면에 보이는 자리만 (세로 화면은 수조 일부만 보인다)
+                    var sl = cam.WorldToScreenPoint(new Vector3(x - w * 0.3f, FloorY, z));
+                    var sr = cam.WorldToScreenPoint(new Vector3(x + w * 0.3f, FloorY, z));
+                    if (sr.x > maxScreenX || sl.x < 12f) continue;
+                    if (visibleBottom01 > 0f && Screen.height - sr.y > maxScreenY) continue;
+                }
                 float score = 0f;
                 if (decor.Count > 0)
                 {

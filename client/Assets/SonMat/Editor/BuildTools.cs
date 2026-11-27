@@ -25,11 +25,11 @@ namespace SonMat.Tank.EditorTools
         {
             PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.sonmat.poc");
             EditorUserBuildSettings.buildAppBundle = false;
-            // 앱 전체 가로 화면 (물고기가 가로로 길어 촬영·수조 모두 가로가 자연스러움)
+            // 가로·세로 화면 모두 지원 (휴대폰 방향에 따라 화면 구성이 바뀐다. 거꾸로 든 세로는 제외)
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
-            PlayerSettings.allowedAutorotateToPortrait = false;
+            PlayerSettings.allowedAutorotateToPortrait = true; // 가로·세로 모두 지원
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
             PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;

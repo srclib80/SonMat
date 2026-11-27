@@ -227,7 +227,7 @@ namespace SonMat.App
     /// <summary>시안 SVG 아이콘을 Painter2D 로 그린다 (24×24 좌표계).</summary>
     public class Icon : VisualElement
     {
-        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame, Shop, Trash, Flip, Coral, Chevron }
+        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame, Shop, Trash, Flip, Coral, Chevron, Pin, Wave }
 
         readonly Kind kind;
         Color color;
@@ -367,6 +367,29 @@ namespace SonMat.App
                     break;
                 case Kind.Chevron: // 오른쪽 꺾쇠 (접기)
                     Line(9, 5, 16, 12, 9, 19);
+                    break;
+                case Kind.Pin: // 위치 핀
+                    p.BeginPath();
+                    p.MoveTo(V(12, 21.5f));
+                    p.BezierCurveTo(V(7, 15.5f), V(5, 12.5f), V(5, 9.5f));
+                    p.BezierCurveTo(V(5, 5.5f), V(8.2f, 2.5f), V(12, 2.5f));
+                    p.BezierCurveTo(V(15.8f, 2.5f), V(19, 5.5f), V(19, 9.5f));
+                    p.BezierCurveTo(V(19, 12.5f), V(17, 15.5f), V(12, 21.5f));
+                    p.ClosePath();
+                    p.Stroke();
+                    Circle(12, 9.5f, 2.6f);
+                    break;
+                case Kind.Wave: // 물결 (물때)
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float y = 9 + k * 6;
+                        p.BeginPath();
+                        p.MoveTo(V(2, y));
+                        p.BezierCurveTo(V(5, y - 3.5f), V(7, y - 3.5f), V(9.5f, y));
+                        p.BezierCurveTo(V(12, y + 3.5f), V(14, y + 3.5f), V(16.5f, y));
+                        p.BezierCurveTo(V(18.5f, y - 3f), V(20.5f, y - 3f), V(22, y - 0.5f));
+                        p.Stroke();
+                    }
                     break;
                 case Kind.Coral: // 가지산호
                     Line(12, 21, 12, 9); Line(12, 15, 7, 10, 7, 5); Line(12, 13, 17, 8, 17, 4);

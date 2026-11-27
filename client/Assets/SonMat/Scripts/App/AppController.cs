@@ -22,7 +22,7 @@ namespace SonMat.App
     ///   -testScreen camera|list|settings|info
     ///   -testReset            저장된 내 물고기 기록 삭제
     /// </summary>
-    public class AppController : MonoBehaviour
+    public partial class AppController : MonoBehaviour
     {
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -31,7 +31,7 @@ namespace SonMat.App
             new GameObject("SonMatApp").AddComponent<AppController>();
         }
 
-        enum View { Home, Camera, Processing, Result, Retake, Decorate }
+        enum View { Home, Camera, Processing, Result, Retake, Decorate, Tide }
 
         static readonly Dictionary<string, string> Archetypes = new()
         {
@@ -49,6 +49,22 @@ namespace SonMat.App
         View view;
         Rect lastSafe;
 
+        // 가로·세로 화면 (패널 기준: 가로 844×390, 세로 390×844 — 짧은 변을 390 으로 맞춘다)
+        PanelSettings panelSettings;
+        bool portrait;
+        string lastErrorMessage;
+        readonly int[] stepState = new int[3];
+        readonly string[] stepNote = new string[3];
+        float progressValue;
+        VisualElement previewStage;
+        bool tankPress, tankPanning, decorPanning;
+        Vector2 pressPos;
+        float lastPanX;
+        const float ShopSheetH = 330; // 세로 화면 상점 (아래쪽 시트) 높이
+
+        float LayerW => layer != null && layer.layout.width > 0 ? layer.layout.width : (portrait ? 390f : 844f);
+        float LayerH => layer != null && layer.layout.height > 0 ? layer.layout.height : (portrait ? 844f : 390f);
+
         // 촬영 데이터
         WebCamTexture webcam;
         Texture2D testImage;
@@ -65,6 +81,7 @@ namespace SonMat.App
         // 수조 화면
         Label countLabel;
         VisualElement infoCard;
+        VisualElement followBar;
         float infoHideAt;
         readonly Dictionary<string, Texture2D> catchThumbs = new();
 
@@ -79,6 +96,9 @@ namespace SonMat.App
             settings.referenceResolution = new Vector2Int(844, 390);
             settings.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
             settings.match = 1f;
+            panelSettings = settings;
+            portrait = Screen.height > Screen.width;
+            ApplyPanelScale();
             settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("UI/DefaultTheme");
             settings.clearColor = false;
 
@@ -105,7 +125,7 @@ namespace SonMat.App
             }
 
             StartCoroutine(RestoreCatches());
-            ShowHome();
+            ShowMain();
             StartCoroutine(TestDriver());
         }
 
@@ -122,22 +142,93 @@ namespace SonMat.App
             UpdateCount();
         }
 
+        void ApplyPanelScale()
+        {
+            panelSettings.referenceResolution = portrait ? new Vector2Int(390, 844) : new Vector2Int(844, 390);
+            panelSettings.match = portrait ? 0f : 1f;
+        }
+
+        /// <summary>화면을 돌리면 패널 기준을 바꾸고 지금 화면을 새 방향에 맞게 다시 그린다.</summary>
+        void CheckOrientation()
+        {
+            bool p = Screen.height > Screen.width;
+            if (p == portrait) return;
+            portrait = p;
+            ApplyPanelScale();
+            lastSafe = default;
+            CloseOverlay();
+            HideInfo();
+            switch (view)
+            {
+                case View.Home: ShowHome(); break;
+                case View.Tide: ShowTide(); break;
+                case View.Decorate: ShowDecorate(); break;
+                case View.Camera: OpenCamera(); break;
+                case View.Processing:
+                {
+                    var st = (int[])stepState.Clone(); var nt = (string[])stepNote.Clone(); float pv = progressValue;
+                    ShowProcessing();
+                    for (int i = 0; i < 3; i++) SetStep(i, st[i], nt[i]);
+                    SetProgress(pv);
+                    break;
+                }
+                case View.Result: ShowResult(); break;
+                case View.Retake:
+                    if (lastErrorMessage != null) ShowError(lastErrorMessage);
+                    else if (result != null) ShowRetake(result);
+                    break;
+            }
+        }
+
+        /// <summary>수조 화면 터치: 짧게 누르면 물고기 정보, 세로 화면에서 옆으로 끌면 수조 둘러보기.</summary>
+        void UpdateHomeInput()
+        {
+            Vector2 sp = Input.mousePosition;
+            if (Input.touchCount >= 2) { tankPress = false; return; }
+            if (Input.GetMouseButtonDown(0))
+            {
+                var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y));
+                var picked = root.panel.Pick(pp);
+                tankPress = picked == null || picked == root || picked == root.parent || picked == root.panel.visualTree;
+                tankPanning = false;
+                pressPos = sp;
+                lastPanX = sp.x;
+            }
+            var tank = FishTank.Instance;
+            if (tankPress && Input.GetMouseButton(0) && tank != null && tank.IsPortrait)
+            {
+                if (!tankPanning && Mathf.Abs(sp.x - pressPos.x) > Screen.width * 0.03f)
+                {
+                    tankPanning = true;
+                    if (tank.FocusedFish != null) StopFollow();
+                    HideInfo();
+                }
+                if (tankPanning) { tank.PanByPixels(sp.x - lastPanX); lastPanX = sp.x; }
+            }
+            if (tankPress && Input.GetMouseButtonUp(0))
+            {
+                tankPress = false;
+                if (!tankPanning)
+                {
+                    var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y));
+                    OnTankTap(sp, pp);
+                }
+                tankPanning = false;
+            }
+        }
+
         void Update()
         {
+            CheckOrientation();
             ApplySafeArea();
 
             if (Input.GetKeyDown(KeyCode.Escape)) Back();
 
             if (view == View.Decorate && overlay.childCount == 0) UpdateDecorate();
 
-            if (view == View.Home && overlay.childCount == 0 && Input.GetMouseButtonDown(0))
-            {
-                Vector2 sp = Input.mousePosition;
-                var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y));
-                var picked = root.panel.Pick(pp);
-                if (picked == null || picked == root || picked == root.parent || picked == root.panel.visualTree) OnTankTap(sp, pp);
-            }
+            if (view == View.Home && overlay.childCount == 0) UpdateHomeInput();
             if (infoCard != null && Time.time > infoHideAt) HideInfo();
+            if (view == View.Tide) UpdateTide();
 
             if (view == View.Camera && webcam != null && webcam.width > 100 && previewDirty)
             {
@@ -154,10 +245,10 @@ namespace SonMat.App
             var safe = Screen.safeArea;
             if (safe == lastSafe || safe.width <= 0 || safe.height <= 0 || Screen.height <= 0) return;
             lastSafe = safe;
-            // 패널은 높이 390 기준으로 맞춘다 (match=1). 첫 프레임엔 root.layout 이 NaN 이라 쓰지 않는다.
-            float k = 390f / Screen.height;
+            // 패널은 짧은 변 390 기준으로 맞춘다. 첫 프레임엔 root.layout 이 NaN 이라 쓰지 않는다.
+            float k = 390f / Mathf.Min(Screen.width, Screen.height);
             float l = Mathf.Clamp(safe.xMin * k, 0, 60), r = Mathf.Clamp((Screen.width - safe.xMax) * k, 0, 60);
-            float b = Mathf.Clamp(safe.yMin * k, 0, 48), t = Mathf.Clamp((Screen.height - safe.yMax) * k, 0, 48);
+            float b = Mathf.Clamp(safe.yMin * k, 0, 60), t = Mathf.Clamp((Screen.height - safe.yMax) * k, 0, 60);
             layer.style.left = overlay.style.left = l;
             layer.style.right = overlay.style.right = r;
             layer.style.top = overlay.style.top = t;
@@ -168,9 +259,10 @@ namespace SonMat.App
         void Back()
         {
             if (overlay.childCount > 0) { CloseOverlay(); return; }
+            if (view == View.Home && FishTank.Instance != null && FishTank.Instance.FocusedFish != null) { StopFollow(); return; }
             switch (view)
             {
-                case View.Camera: ShowHome(); break;
+                case View.Camera: ShowMain(); break;
                 case View.Decorate: ShowHome(); break;
                 case View.Result: case View.Retake: OpenCamera(); break;
                 case View.Processing: break;
@@ -182,6 +274,9 @@ namespace SonMat.App
         {
             if (view == View.Camera && v != View.Camera) StopCamera();
             if (view == View.Decorate && v != View.Decorate) { SelectDecor(null); dragging = false; }
+            if (v != View.Home) FishTank.Instance?.ClearFocus(instant: true);
+            if (v != View.Tide && TideScene.Instance != null && TideScene.Instance.Visible) TideScene.Instance.Show(false);
+            followBar = null;
             view = v;
             layer.Clear();
             backdrop.Clear();
@@ -195,10 +290,22 @@ namespace SonMat.App
         void ShowHome()
         {
             SetView(View.Home, true);
+            StartView = "tank";
 
-            var top = Ui.Box(layer).Abs(20, 16, 20).Row();
+            var tank0 = FishTank.Instance;
+            if (tank0 != null) { tank0.PortraitTopInset01 = 0.16f; tank0.PortraitBottomInset01 = 0.13f; }
+
+            var top = Ui.Box(layer).Abs(portrait ? 16 : 20, 16, portrait ? 16 : 20).Row();
             top.style.justifyContent = Justify.SpaceBetween;
             top.pickingMode = PickingMode.Ignore;
+            // 세로 화면은 두 줄: [로고 … 목록] / [수조|물때 … 꾸미기]
+            VisualElement top2 = null;
+            if (portrait)
+            {
+                top2 = Ui.Box(layer).Abs(16, 68, 16).Row();
+                top2.style.justifyContent = Justify.SpaceBetween;
+                top2.pickingMode = PickingMode.Ignore;
+            }
 
             var logo = Ui.Pill(top, Ui.Glass, 8, 16).Bd(1, Ui.GlassBorder);
             logo.style.paddingLeft = 12;
@@ -210,24 +317,33 @@ namespace SonMat.App
             UpdateCount();
 
             var right = Ui.Box(top).Row();
-            var decoBtn = Ui.Btn(right, ShowDecorate).H(44).R(22).Bg(Ui.Glass).Bd(1, Ui.GlassBorder).P(0, 16, 0, 12);
+            var right2 = portrait ? top2 : right;
+            ViewSwitch(right2, false);
+            if (!portrait) Ui.Spacer(right, 10);
+            var decoBtn = Ui.Btn(right2, ShowDecorate).H(44).R(22).Bg(Ui.Glass).Bd(1, Ui.GlassBorder).P(0, 16, 0, 12);
             decoBtn.Add(new Icon(Icon.Kind.Coral, 20, Ui.Hex("#FF9A6B")));
             Ui.Spacer(decoBtn, 6);
             Ui.Text(decoBtn, "꾸미기", 14, Ui.Ink, true);
-            Ui.Spacer(right, 10);
+            if (!portrait) Ui.Spacer(right, 10);
             var listBtn = Ui.Btn(right, OpenList).Size(44, 44).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
             listBtn.Add(new Icon(Icon.Kind.List, 20, Ui.Ink));
 
             var hint = Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(20, float.NaN, float.NaN, 18).Ignore();
-            Ui.Text(hint, "물고기를 누르면 이름과 크기가 보여요", 12, Ui.Hex("#D5E6ED"));
+            Ui.Text(hint, portrait ? "물고기를 누르면 정보 · 옆으로 밀어 둘러보기" : "물고기를 누르면 이름과 크기가 보여요", 12, Ui.Hex("#D5E6ED"));
 
             var fabRow = Ui.Box(layer).Abs(float.NaN, float.NaN, 20, 16).Row();
-            var label = Ui.Pill(fabRow, Ui.Glass, 8, 14);
-            label.pickingMode = PickingMode.Ignore;
-            Ui.Text(label, "잡은 물고기 찍기", 13, Ui.Ink);
-            Ui.Spacer(fabRow, 12);
+            if (!portrait)
+            {
+                var label = Ui.Pill(fabRow, Ui.Glass, 8, 14);
+                label.pickingMode = PickingMode.Ignore;
+                Ui.Text(label, "잡은 물고기 찍기", 13, Ui.Ink);
+                Ui.Spacer(fabRow, 12);
+            }
             var fab = Ui.Btn(fabRow, OpenCamera).Size(72, 72).Round().Bg(Ui.Coral).Bd(4, Ui.A(Color.white, 0.9f));
             fab.Add(new Icon(Icon.Kind.Camera, 30, Ui.CoralInk, 2.2f));
+
+            var focused = FishTank.Instance != null ? FishTank.Instance.FocusedFish : null;
+            if (focused != null) ShowFollowBar(focused);
         }
 
         void UpdateCount()
@@ -241,8 +357,56 @@ namespace SonMat.App
         {
             var tank = FishTank.Instance;
             var fish = tank != null ? tank.PickAt(screenPos) : null;
-            if (fish == null) { HideInfo(); return; }
+            bool following = tank != null && tank.FocusedFish != null;
+            if (fish == null) { HideInfo(); if (following) StopFollow(); return; }
+            if (following && fish != tank.FocusedFish) StartFollow(fish); // 따라가는 중에 다른 물고기를 누르면 그 물고기로
             ShowInfo(fish, panelPos);
+        }
+
+        // ---------- 물고기 따라가기 (목록에서 고르면 카메라가 확대해 따라가고 햇살이 비춘다) ----------
+
+        void StartFollow(FishInfo fish)
+        {
+            var tank = FishTank.Instance;
+            if (tank == null || fish == null) return;
+            if (view != View.Home) ShowHome();
+            tank.FocusFish(fish);
+            HideInfo();
+            ShowFollowBar(fish);
+        }
+
+        void StopFollow()
+        {
+            FishTank.Instance?.ClearFocus();
+            followBar?.RemoveFromHierarchy();
+            followBar = null;
+        }
+
+        void ShowFollowBar(FishInfo fish)
+        {
+            followBar?.RemoveFromHierarchy();
+            followBar = Ui.Box(layer).Abs(0, portrait ? 124 : 70, 0).Row().Ignore();
+            followBar.style.justifyContent = Justify.Center;
+            var pill = Ui.Pill(followBar, Ui.A(Ui.Glass, 0.9f), 6, 8).Bd(1, Ui.A(Ui.Hex("#FFE7A8"), 0.55f));
+            pill.style.alignItems = Align.Center;
+            pill.style.paddingLeft = 10;
+            if (fish.catchId != null && catchThumbs.TryGetValue(fish.catchId, out var tex))
+            {
+                var thumb = Ui.Box(pill).Size(48, 28).NoShrink();
+                Ui.Picture(thumb, tex, ScaleMode.ScaleToFit).Fill();
+                Ui.Spacer(pill, 8);
+            }
+            else
+            {
+                pill.Add(new Icon(Icon.Kind.Fish, 20, Ui.Hex("#FFE7A8")));
+                Ui.Spacer(pill, 8);
+            }
+            var txt = Ui.Box(pill).Col();
+            Ui.Text(txt, $"{fish.nameKo} · {Mathf.RoundToInt(fish.lengthCm)}cm", 14, Ui.Ink, true);
+            Ui.Text(txt, "햇살이 따라가는 중", 11, Ui.Hex("#FFE7A8"));
+            Ui.Spacer(pill, 12);
+            var close = Ui.Btn(pill, StopFollow).Size(32, 32).Round().Bg(Ui.A(Color.white, 0.12f));
+            close.Add(new Icon(Icon.Kind.Close, 14, Ui.Ink));
         }
 
         void ShowInfo(FishInfo fish, Vector2 panelPos)
@@ -261,7 +425,7 @@ namespace SonMat.App
             // 탭한 지점 위쪽에 띄우되 화면 밖으로 나가지 않게
             float w = layer.layout.width > 0 ? layer.layout.width : 844;
             float x = Mathf.Clamp(panelPos.x - 88 - layer.layout.x, 12, w - 188);
-            float y = Mathf.Clamp(panelPos.y - 96, 70, 300);
+            float y = Mathf.Clamp(panelPos.y - 96 - layer.layout.y, portrait ? 124 : 70, LayerH - 110);
             infoCard.Abs(x, y);
             infoHideAt = Time.time + 4f;
         }
@@ -284,7 +448,8 @@ namespace SonMat.App
         bool pinching;
         float pinchDist;
 
-        float ShopVisibleWidth => shopOpen ? ShopWidth : 0f;
+        float ShopVisibleWidth => shopOpen && !portrait ? ShopWidth : 0f;
+        float ShopVisibleHeight => shopOpen && portrait ? ShopSheetH : 0f;
 
         void ShowDecorate()
         {
@@ -296,7 +461,7 @@ namespace SonMat.App
             Ui.Spacer(title, 8);
             Ui.Text(title, "수조 꾸미기", 16, Ui.Ink, true);
 
-            var hint = Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(20, float.NaN, float.NaN, 18).Ignore();
+            var hint = (portrait ? Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(16, 70) : Ui.Pill(layer, Ui.A(Ui.Glass, 0.6f), 8, 14).Abs(20, float.NaN, float.NaN, 18)).Ignore();
             Ui.Text(hint, "끌어서 옮기기 · 두 손가락으로 크기 조절", 12, Ui.Hex("#D5E6ED"));
 
             // 상점을 접었을 때 오른쪽 위에 뜨는 버튼 (상점 열기 · 완료)
@@ -310,8 +475,19 @@ namespace SonMat.App
             Ui.Text(doneTab, "완료", 15, Ui.CoralInk, true);
 
             // 오른쪽 상점 패널
-            var shop = shopPanel = Ui.Box(layer).Abs(float.NaN, 0, 0, 0).W(ShopWidth).Col().Bg(Ui.A(Ui.Panel, 0.95f)).P(14, 14, 12, 14);
-            shop.style.borderLeftWidth = 1; shop.style.borderLeftColor = Ui.Line;
+            VisualElement shop;
+            if (portrait)
+            {
+                // 세로 화면: 아래쪽 시트
+                shop = shopPanel = Ui.Box(layer).Abs(0, float.NaN, 0, 0).H(ShopSheetH).Col().Bg(Ui.A(Ui.Panel, 0.95f)).P(12, 14, 10, 14);
+                shop.style.borderTopWidth = 1; shop.style.borderTopColor = Ui.Line;
+                shop.style.borderTopLeftRadius = shop.style.borderTopRightRadius = 18;
+            }
+            else
+            {
+                shop = shopPanel = Ui.Box(layer).Abs(float.NaN, 0, 0, 0).W(ShopWidth).Col().Bg(Ui.A(Ui.Panel, 0.95f)).P(14, 14, 12, 14);
+                shop.style.borderLeftWidth = 1; shop.style.borderLeftColor = Ui.Line;
+            }
             var head = Ui.Box(shop).Row().NoShrink();
             head.Add(new Icon(Icon.Kind.Shop, 20, Ui.Ink));
             Ui.Spacer(head, 8);
@@ -333,16 +509,17 @@ namespace SonMat.App
             scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden; // 손가락으로 끌어 스크롤 (막대가 타일을 가림)
             shop.Add(scroll);
             var catalog = DecorCatalog.Load();
-            const float tileW = (ShopWidth - 28 - 8) / 2f;
+            int cols = portrait ? 3 : 2;
+            float tileW = portrait ? (LayerW - 28 - 16) / 3f : (ShopWidth - 28 - 8) / 2f;
             if (catalog.decor.Length == 0)
                 Ui.Text(scroll, "장식 목록이 비어 있어요", 13, Ui.Faint);
             VisualElement row = null;
             for (int i = 0; i < catalog.decor.Length; i++)
             {
                 var entry = catalog.decor[i];
-                if (i % 2 == 0) { row = Ui.Box(scroll).Row(Align.FlexStart); row.style.marginBottom = 8; }
+                if (i % cols == 0) { row = Ui.Box(scroll).Row(Align.FlexStart); row.style.marginBottom = 8; }
                 var tile = Ui.Btn(row, () => BuyDecor(entry)).Size(tileW, 118).Col().R(12).Bg(Ui.Field).P(6, 6).NoShrink();
-                tile.style.marginRight = i % 2 == 0 ? 8 : 0;
+                tile.style.marginRight = i % cols != cols - 1 ? 8 : 0;
                 tile.style.justifyContent = Justify.FlexStart;
                 var thumb = Ui.Box(tile).H(80).R(9).Bg(Ui.Stage);
                 thumb.style.alignSelf = Align.Stretch;
@@ -392,6 +569,13 @@ namespace SonMat.App
             shopOpen = open;
             if (shopPanel != null) shopPanel.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
             if (shopTab != null) shopTab.style.display = open ? DisplayStyle.None : DisplayStyle.Flex;
+            var tank = FishTank.Instance;
+            if (tank != null)
+            {
+                // 세로 화면: 상점 시트 위쪽에 바닥이 보이도록 수조를 올린다
+                tank.PortraitTopInset01 = 0.12f;
+                tank.PortraitBottomInset01 = open ? (ShopSheetH + 10) / LayerH : 0.06f;
+            }
         }
 
         void ScaleSelected(float factor)
@@ -409,7 +593,7 @@ namespace SonMat.App
             if (tank == null || tank.Decor.Count == 0) { Toast("치울 장식이 없어요"); return; }
             var dim = OpenOverlay();
             dim.Center();
-            var card = Ui.Box(dim).W(360).Col().R(18).Bg(Ui.Panel).Bd(1, Ui.Line).P(20, 22, 18, 22);
+            var card = Ui.Box(dim).W(Mathf.Min(360, LayerW - 32)).Col().R(18).Bg(Ui.Panel).Bd(1, Ui.Line).P(20, 22, 18, 22);
             Ui.Text(card, "장식을 모두 없앨까요?", 18, Ui.Ink, true);
             Ui.Spacer(card, 6);
             Ui.Text(card, $"수조에 놓은 장식 {tank.Decor.Count}개가 모두 사라지고 모래만 남아요.", 13, Ui.Sub).style.whiteSpace = WhiteSpace.Normal;
@@ -432,7 +616,8 @@ namespace SonMat.App
         {
             float w = layer.layout.width > 0 ? layer.layout.width : 844;
             float visible = 1f - ShopVisibleWidth / w;
-            var item = FishTank.Instance != null ? FishTank.Instance.AddDecor(entry.id, true, visible) : null;
+            float hiddenBottom = ShopVisibleHeight / LayerH;
+            var item = FishTank.Instance != null ? FishTank.Instance.AddDecor(entry.id, true, visible, hiddenBottom) : null;
             if (item == null) { Toast("장식을 놓지 못했어요"); return; }
             SelectDecor(item);
             UpdateDecorCount();
@@ -510,11 +695,17 @@ namespace SonMat.App
                         dragging = true;
                         grabOffset = sp - (Vector2)tank.WorldToScreen(d.transform.position);
                     }
+                    else if (tank.IsPortrait) { decorPanning = true; lastPanX = sp.x; } // 빈 곳을 끌면 수조 둘러보기
                 }
             }
             if (dragging && selectedDecor != null && Input.GetMouseButton(0))
             {
                 if (tank.FloorPointFromScreen(sp - grabOffset, out var p)) tank.MoveDecor(selectedDecor, p.x, p.z);
+            }
+            if (decorPanning)
+            {
+                if (Input.GetMouseButton(0)) { tank.PanByPixels(sp.x - lastPanX); lastPanX = sp.x; }
+                else decorPanning = false;
             }
             if (dragging && Input.GetMouseButtonUp(0))
             {
@@ -532,7 +723,7 @@ namespace SonMat.App
             var pp = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(s.x, Screen.height - s.y));
             float w = layer.layout.width > 0 ? layer.layout.width : 844;
             float x = Mathf.Clamp(pp.x - layer.layout.x - 104, 8, w - ShopVisibleWidth - 230);
-            float y = Mathf.Clamp(pp.y - layer.layout.y - 50, 64, 320);
+            float y = Mathf.Clamp(pp.y - layer.layout.y - 50, 64, LayerH - ShopVisibleHeight - 56);
             decorBar.style.left = x;
             decorBar.style.top = y;
         }
@@ -555,14 +746,14 @@ namespace SonMat.App
             SetView(View.Camera, false);
             backdrop.Bg(Ui.CamBlack);
 
-            var stage = Ui.Box(layer).Abs(0, 0, 120, 0);
+            var stage = previewStage = portrait ? Ui.Box(layer).Abs(0, 0, 0, 150) : Ui.Box(layer).Abs(0, 0, 120, 0);
             stage.style.overflow = Overflow.Hidden;
             preview = Ui.Picture(stage, null, ScaleMode.ScaleAndCrop);
             preview.Fill();
 
             // 가이드 틀 바깥을 어둡게
             var frame = new GuideFrame();
-            const float fx = 0.12f, fy = 0.2f;
+            float fx = portrait ? 0.05f : 0.12f, fy = portrait ? 0.3f : 0.2f; // 물고기는 옆으로 길어서 세로 화면에선 가로로 넓은 틀
             var dimTop = Ui.Box(stage).Abs(0, 0, 0).Bg(Ui.A(Color.black, 0.35f)).Ignore();
             dimTop.style.height = Pct(fy * 100);
             var dimBottom = Ui.Box(stage).Abs(0, float.NaN, 0, 0).Bg(Ui.A(Color.black, 0.35f)).Ignore();
@@ -576,28 +767,36 @@ namespace SonMat.App
             frame.style.left = Pct(fx * 100); frame.style.right = Pct(fx * 100);
             frame.style.top = Pct(fy * 100); frame.style.bottom = Pct(fy * 100 - 4);
 
-            var close = Ui.Btn(stage, ShowHome).Abs(16, 14).Size(44, 44).Round().Bg(Ui.A(Color.black, 0.55f));
+            var close = Ui.Btn(stage, ShowMain).Abs(16, 14).Size(44, 44).Round().Bg(Ui.A(Color.black, 0.55f));
             close.Add(new Icon(Icon.Kind.Close, 20, Color.white));
 
-            var tipRow = Ui.Box(stage).Abs(0, 18, 0).Row().Ignore();
-            tipRow.style.justifyContent = Justify.Center;
+            var tipRow = Ui.Box(stage).Abs(portrait ? 68 : 0, portrait ? 18 : 18, portrait ? 16 : 0).Row().Ignore();
+            tipRow.style.justifyContent = portrait ? Justify.FlexStart : Justify.Center;
             var tip = Ui.Pill(tipRow, Ui.A(Color.black, 0.62f), 8, 16);
-            Ui.Text(tip, "물고기 전체가 틀 안에 들어오게, 옆에서 찍어주세요", 14, Ui.Ink);
+            tip.style.flexShrink = 1;
+            var tipText = Ui.Text(tip, "물고기 전체가 틀 안에 들어오게, 옆에서 찍어주세요", 14, Ui.Ink);
+            tipText.style.whiteSpace = WhiteSpace.Normal;
+            tipText.style.flexShrink = 1;
 
-            var chips = Ui.Box(stage).Abs(92, float.NaN, float.NaN, 16).Row().Ignore();
+            var chips = portrait ? Ui.Box(stage).Abs(16, float.NaN, float.NaN, 16).Col().Ignore() : Ui.Box(stage).Abs(92, float.NaN, float.NaN, 16).Row().Ignore();
+            chips.style.alignItems = Align.FlexStart;
             Chip(chips, Icon.Kind.Frame, "머리와 꼬리 모두 보이게");
             Ui.Spacer(chips, 8);
             Chip(chips, Icon.Kind.Hand, "손에 들고 찍어도 괜찮아요");
 
-            // 오른쪽 조작부
-            var side = Ui.Box(layer).Abs(float.NaN, 0, 0, 0).W(120).Bg(Ui.CamBlack).Col().Center();
+            // 조작부 (가로: 오른쪽 세로 막대, 세로: 아래쪽 가로 막대)
+            var side = portrait ? Ui.Box(layer).Abs(0, float.NaN, 0, 0).H(150).Bg(Ui.CamBlack).Row().Center()
+                                : Ui.Box(layer).Abs(float.NaN, 0, 0, 0).W(120).Bg(Ui.CamBlack).Col().Center();
+            VisualElement albumBox = null;
+            if (portrait) { albumBox = Ui.Box(side).Col().Center().W(80); Ui.Spacer(side, 36); }
             var shutter = Ui.Btn(side, Shoot).Size(76, 76).Round().Bg(Ui.Coral).Bd(5, Color.white);
             shutter.name = "shutter";
-            Ui.Spacer(side, 32);
-            var album = Ui.Btn(side, PickFromAlbum).Size(48, 48).R(12).Bg(Ui.Hex("#22313A")).Bd(2, Ui.A(Color.white, 0.7f));
+            if (portrait) Ui.Spacer(side, 116); else Ui.Spacer(side, 32);
+            var albumParent = portrait ? albumBox : side;
+            var album = Ui.Btn(albumParent, PickFromAlbum).Size(48, 48).R(12).Bg(Ui.Hex("#22313A")).Bd(2, Ui.A(Color.white, 0.7f));
             album.Add(new Icon(Icon.Kind.Album, 22, Ui.Ink));
-            Ui.Spacer(side, 6);
-            Ui.Text(side, "앨범", 11, Ui.Hex("#B9C6CD"));
+            Ui.Spacer(albumParent, 6);
+            Ui.Text(albumParent, "앨범", 11, Ui.Hex("#B9C6CD"));
 
             StartCamera();
         }
@@ -617,6 +816,12 @@ namespace SonMat.App
             if (testImage != null && (WebCamTexture.devices.Length == 0 || !Application.isMobilePlatform))
             {
                 preview.image = testImage;
+                return;
+            }
+            if (webcam != null) // 화면을 돌려 다시 그릴 때는 켜져 있는 카메라를 그대로 쓴다
+            {
+                preview.image = webcam;
+                previewDirty = true;
                 return;
             }
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -645,6 +850,19 @@ namespace SonMat.App
             if (webcam == null || preview == null) return;
             int angle = webcam.videoRotationAngle;
             preview.style.rotate = new Rotate(angle); // 시계 방향 보정 각
+            // 90°/270° 이면 요소 자체를 가로·세로 바꾼 크기로 두고 돌려야 화면을 꽉 채운다
+            var sz = previewStage != null ? previewStage.layout.size : Vector2.zero;
+            if (((angle % 180) + 180) % 180 == 90 && sz.x > 0 && sz.y > 0)
+            {
+                preview.style.right = StyleKeyword.Auto; preview.style.bottom = StyleKeyword.Auto;
+                preview.style.width = sz.y; preview.style.height = sz.x;
+                preview.style.left = (sz.x - sz.y) * 0.5f; preview.style.top = (sz.y - sz.x) * 0.5f;
+            }
+            else
+            {
+                preview.style.width = StyleKeyword.Auto; preview.style.height = StyleKeyword.Auto;
+                preview.style.left = 0; preview.style.top = 0; preview.style.right = 0; preview.style.bottom = 0;
+            }
             preview.style.scale = new Scale(new Vector2(1, webcam.videoVerticallyMirrored ? -1 : 1));
         }
 
@@ -718,6 +936,20 @@ namespace SonMat.App
             processing = StartCoroutine(Process());
         }
 
+        /// <summary>사진 | 패널 두 칸 화면. 가로는 좌우, 세로는 위아래로 나눈다.</summary>
+        VisualElement SplitRow()
+        {
+            var row = Ui.Box(layer).Fill();
+            return portrait ? row.Col() : row.Row(Align.Stretch);
+        }
+
+        VisualElement SplitFirst(VisualElement row, float landscapePct, float portraitPct)
+        {
+            var e = Ui.Box(row).NoShrink();
+            if (portrait) e.style.height = Pct(portraitPct); else e.WPct(landscapePct);
+            return e;
+        }
+
         // ================= 3. 처리 중 =================
 
         class Step { public VisualElement dot; public Label title, note; public int state; }
@@ -727,9 +959,9 @@ namespace SonMat.App
         void ShowProcessing()
         {
             SetView(View.Processing, false);
-            var row = Ui.Box(layer).Fill().Row(Align.Stretch);
+            var row = SplitRow();
 
-            var left = Ui.Box(row).WPct(59.7f).NoShrink();
+            var left = SplitFirst(row, 59.7f, 42f);
             left.style.overflow = Overflow.Hidden;
             var img = Ui.Picture(left, photo, ScaleMode.ScaleAndCrop).Fill();
             img.tintColor = new Color(0.45f, 0.45f, 0.45f);
@@ -744,7 +976,7 @@ namespace SonMat.App
                 glow.style.left = u * w - 10;
             }).Every(16);
 
-            var right = Ui.Box(row).Grow().Col().Bg(Ui.Panel).P(36, 32, 30, 32);
+            var right = portrait ? Ui.Box(row).Grow().Col().Bg(Ui.Panel).P(26, 24, 24, 24) : Ui.Box(row).Grow().Col().Bg(Ui.Panel).P(36, 32, 30, 32);
             Ui.Text(right, "물고기를 살펴보는 중", 22, Ui.Ink, true);
             Ui.Spacer(right, 6);
             Ui.Text(right, "보통 2~3초 걸려요", 13, Ui.Sub);
@@ -776,6 +1008,8 @@ namespace SonMat.App
         {
             var s = steps[i];
             if (s == null) return;
+            stepState[i] = state;
+            if (note != null) stepNote[i] = note;
             s.state = state;
             s.dot.Clear();
             s.dot.Bd(0, Color.clear).Bg(Color.clear);
@@ -803,7 +1037,7 @@ namespace SonMat.App
             }
         }
 
-        void SetProgress(float u) { if (progressFill != null) progressFill.style.width = Pct(Mathf.Clamp01(u) * 100f); }
+        void SetProgress(float u) { progressValue = u; if (progressFill != null) progressFill.style.width = Pct(Mathf.Clamp01(u) * 100f); }
 
         IEnumerator Process()
         {
@@ -878,9 +1112,9 @@ namespace SonMat.App
         {
             SetView(View.Result, false);
             showAllSpecies = false;
-            var row = Ui.Box(layer).Fill().Row(Align.Stretch);
+            var row = SplitRow();
 
-            var left = Ui.Box(row).WPct(52.6f).NoShrink().Bg(Ui.Stage);
+            var left = SplitFirst(row, 52.6f, 40f).Bg(Ui.Stage);
             left.style.overflow = Overflow.Hidden;
             Ui.Box(left).Abs(0, float.NaN, 0, 0).H(90).Bg(Ui.StageFloor).Ignore();
             var fishImg = Ui.Picture(left, cutout, ScaleMode.ScaleToFit).Abs(28, 64, 28, 44);
@@ -1036,9 +1270,10 @@ namespace SonMat.App
         void ShowRetake(CatchResult res)
         {
             SetView(View.Retake, false);
-            var row = Ui.Box(layer).Fill().Row(Align.Stretch);
+            lastErrorMessage = null;
+            var row = SplitRow();
 
-            var left = Ui.Box(row).WPct(52.6f).NoShrink().Bg(Color.black);
+            var left = SplitFirst(row, 52.6f, 42f).Bg(Color.black);
             left.style.overflow = Overflow.Hidden;
             var img = Ui.Picture(left, photo, ScaleMode.ScaleToFit).Fill();
             img.tintColor = new Color(0.7f, 0.7f, 0.7f);
@@ -1132,8 +1367,9 @@ namespace SonMat.App
         void ShowError(string message)
         {
             SetView(View.Retake, false);
-            var row = Ui.Box(layer).Fill().Row(Align.Stretch);
-            var left = Ui.Box(row).WPct(52.6f).NoShrink().Bg(Color.black);
+            lastErrorMessage = message;
+            var row = SplitRow();
+            var left = SplitFirst(row, 52.6f, 36f).Bg(Color.black);
             left.style.overflow = Overflow.Hidden;
             if (photo != null) Ui.Picture(left, photo, ScaleMode.ScaleAndCrop).Fill().tintColor = new Color(0.5f, 0.5f, 0.5f);
 
@@ -1183,6 +1419,11 @@ namespace SonMat.App
             if (tank != null) foreach (var f in tank.Fishes) { if (f == null) continue; if (f.caughtByUser) mine.Add(f); else builtIn++; }
 
             Ui.Text(drawer, $"내가 잡은 물고기 {mine.Count}마리", 13, Ui.Sub);
+            if (mine.Count > 0)
+            {
+                Ui.Spacer(drawer, 2);
+                Ui.Text(drawer, "누르면 그 물고기를 따라가며 보여줘요", 12, Ui.Faint);
+            }
             Ui.Spacer(drawer, 8);
             var scroll = new ScrollView(ScrollViewMode.Vertical);
             scroll.Grow();
@@ -1196,7 +1437,9 @@ namespace SonMat.App
             for (int i = mine.Count - 1; i >= 0; i--)
             {
                 var f = mine[i];
-                var item = Ui.Box(scroll).Row().R(12).Bg(Ui.Field).P(8, 10);
+                bool now = tank.FocusedFish == f;
+                var item = Ui.Btn(scroll, () => { CloseOverlay(); StartFollow(f); }).Row().R(12).Bg(Ui.Field).P(8, 10);
+                if (now) item.Bd(1, Ui.A(Ui.Hex("#FFE7A8"), 0.7f));
                 item.style.marginBottom = 8;
                 var thumbBox = Ui.Box(item).Size(72, 40).R(8).Bg(Ui.Stage).NoShrink();
                 if (f.catchId != null && catchThumbs.TryGetValue(f.catchId, out var tex))
@@ -1205,6 +1448,7 @@ namespace SonMat.App
                 var txt = Ui.Box(item).Col();
                 Ui.Text(txt, f.nameKo, 15, Ui.Ink, true);
                 Ui.Text(txt, $"{Mathf.RoundToInt(f.lengthCm)}cm · {f.dateText}", 12, Ui.Sub);
+                if (now) { Ui.Spacer(txt, 2); Ui.Text(txt, "따라가는 중", 11, Ui.Hex("#FFE7A8")); }
             }
             Ui.Spacer(drawer, 6);
             Ui.Text(drawer, $"처음부터 있던 물고기 {builtIn}마리", 12, Ui.Faint);
@@ -1219,7 +1463,7 @@ namespace SonMat.App
         {
             var dim = OpenOverlay();
             dim.Center();
-            var card = Ui.Box(dim).W(440).Col().R(18).Bg(Ui.Panel).Bd(1, Ui.Line).P(18, 22, 18, 22);
+            var card = Ui.Box(dim).W(Mathf.Min(440, LayerW - 32)).Col().R(18).Bg(Ui.Panel).Bd(1, Ui.Line).P(18, 22, 18, 22);
             var head = Ui.Box(card).Row();
             Ui.Text(head, "서버 설정", 20, Ui.Ink, true).Grow();
             var close = Ui.Btn(head, CloseOverlay).Size(36, 36).Round().Bg(Ui.Field);
@@ -1302,6 +1546,14 @@ namespace SonMat.App
             {
                 case "camera": OpenCamera(); break;
                 case "list": OpenList(); break;
+                case "tide": ShowTide(); break;
+                case "follow": // 마지막으로 넣은 물고기(없으면 아무 물고기)를 따라가기
+                {
+                    FishInfo pick = null;
+                    foreach (var f in FishTank.Instance.Fishes) if (f != null && (pick == null || f.caughtByUser)) pick = f;
+                    StartFollow(pick);
+                    break;
+                }
                 case "settings": OpenSettings(); break;
                 case "decor":
                     ShowDecorate();
