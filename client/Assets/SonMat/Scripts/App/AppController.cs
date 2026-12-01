@@ -220,6 +220,7 @@ namespace SonMat.App
         void Update()
         {
             CheckOrientation();
+            TankAudio.Instance?.SetActive(view == View.Home || view == View.Decorate); // 수조가 보일 때만 소리
             ApplySafeArea();
 
             if (Input.GetKeyDown(KeyCode.Escape)) Back();
@@ -325,6 +326,21 @@ namespace SonMat.App
             Ui.Spacer(decoBtn, 6);
             Ui.Text(decoBtn, "꾸미기", 14, Ui.Ink, true);
             if (!portrait) Ui.Spacer(right, 10);
+            // 소리 켜기/끄기
+            var snd = TankAudio.Instance;
+            Icon sndIcon = null;
+            var sndBtn = Ui.Btn(right, () =>
+            {
+                var a = TankAudio.Instance;
+                if (a == null) return;
+                a.Muted = !a.Muted;
+                sndIcon?.RemoveFromHierarchy();
+                Toast(a.Muted ? "수조 소리를 껐어요" : "수조 소리를 켰어요");
+                ShowHome();
+            }).Size(44, 44).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
+            sndIcon = new Icon(snd != null && snd.Muted ? Icon.Kind.SoundOff : Icon.Kind.Sound, 20, Ui.Ink);
+            sndBtn.Add(sndIcon);
+            Ui.Spacer(right, 10);
             var listBtn = Ui.Btn(right, OpenList).Size(44, 44).Round().Bg(Ui.Glass).Bd(1, Ui.GlassBorder);
             listBtn.Add(new Icon(Icon.Kind.List, 20, Ui.Ink));
 
@@ -342,8 +358,26 @@ namespace SonMat.App
             var fab = Ui.Btn(fabRow, OpenCamera).Size(72, 72).Round().Bg(Ui.Coral).Bd(4, Ui.A(Color.white, 0.9f));
             fab.Add(new Icon(Icon.Kind.Camera, 30, Ui.CoralInk, 2.2f));
 
+            // 먹이 주기 (테스트: 무제한) — 촬영 버튼 위
+            var feedRow = Ui.Box(layer).Abs(float.NaN, float.NaN, portrait ? 16 : 20, 16 + 72 + 12).Row();
+            var feed = Ui.Btn(feedRow, FeedFish).H(44).R(22).Bg(Ui.Glass).Bd(1, Ui.GlassBorder).P(0, 16, 0, 12);
+            feed.Add(new Icon(Icon.Kind.Food, 20, Ui.Hex("#E8B36A")));
+            Ui.Spacer(feed, 6);
+            Ui.Text(feed, "먹이 주기", 14, Ui.Ink, true);
+
             var focused = FishTank.Instance != null ? FishTank.Instance.FocusedFish : null;
             if (focused != null) ShowFollowBar(focused);
+        }
+
+        bool fedOnce;
+
+        /// <summary>사료 한 줌. 나중에 유료 아이템이나 시간 충전으로 바꿀 자리 (지금은 테스트라 무제한).</summary>
+        void FeedFish()
+        {
+            var tank = FishTank.Instance;
+            if (tank == null) return;
+            tank.DropFood();
+            if (!fedOnce) { fedOnce = true; Toast("테스트 모드 · 사료는 무제한이에요"); }
         }
 
         void UpdateCount()
@@ -359,6 +393,7 @@ namespace SonMat.App
             var fish = tank != null ? tank.PickAt(screenPos) : null;
             bool following = tank != null && tank.FocusedFish != null;
             if (fish == null) { HideInfo(); if (following) StopFollow(); return; }
+            tank.StartleFish(fish, screenPos); // 파닥파닥
             if (following && fish != tank.FocusedFish) StartFollow(fish); // 따라가는 중에 다른 물고기를 누르면 그 물고기로
             ShowInfo(fish, panelPos);
         }
@@ -1555,6 +1590,43 @@ namespace SonMat.App
                     break;
                 }
                 case "settings": OpenSettings(); break;
+                case "feed": // 사료 두 번 뿌리기
+                    ShowHome();
+                    FeedFish();
+                    yield return new WaitForSeconds(0.8f);
+                    FeedFish();
+                    break;
+                case "mouth": // 감성돔을 따라가며 크게 보고, 계속 먹는 입 모양
+                {
+                    ShowHome();
+                    FishInfo pick = null;
+                    foreach (var f in FishTank.Instance.Fishes) if (f != null && f.species == "gamseongdom") { pick = f; break; }
+                    if (pick == null) break;
+                    StartFollow(pick);
+                    var body = pick.GetComponent<FishBody>();
+                    for (int i = 0; i < 40; i++) { body.Chomp(1); yield return new WaitForSeconds(0.45f); }
+                    break;
+                }
+                case "flutter": // 감성돔을 누른 것처럼
+                {
+                    ShowHome();
+                    yield return new WaitForSeconds(2f);
+                    foreach (var f in FishTank.Instance.Fishes)
+                    {
+                        if (f == null || f.species != "gamseongdom") continue;
+                        var sp = Camera.main.WorldToScreenPoint(f.transform.position);
+                        OnTankTap(new Vector2(sp.x - 30f, sp.y), RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(sp.x, Screen.height - sp.y)));
+                        HideInfo(); // 테스트에선 파닥이는 모습을 보려고 카드는 숨긴다
+                        for (int i = 0; i < 12; i++)
+                        {
+                            var p2 = Camera.main.WorldToScreenPoint(f.transform.position);
+                            Debug.Log($"[SonMat.test] flutter t={Time.time:0.00} screen={p2.x:0},{Screen.height - p2.y:0}");
+                            yield return new WaitForSeconds(0.1f);
+                        }
+                        break;
+                    }
+                    break;
+                }
                 case "decor":
                     ShowDecorate();
                     var all = FishTank.Instance.Decor;

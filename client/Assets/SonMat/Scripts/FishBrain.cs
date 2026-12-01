@@ -43,6 +43,95 @@ namespace SonMat.Tank
         float stuckTimer;
         Vector3 stuckCheckPos;
 
+        // 먹이
+        FishFood.Pellet food;
+        float nextFoodLook, foodChaseT, fullUntil;
+        int bites;
+        // 놀람 (누르면 파닥이며 달아난다)
+        float startleT;
+        Vector3 startleDir;
+        float hop;
+
+        /// <summary>먹이를 먹을 때 (위치)</summary>
+        public static event System.Action<FishBrain, Vector3> AteFood;
+
+        /// <summary>입끝 월드 위치</summary>
+        public Vector3 Mouth
+        {
+            get
+            {
+                var m = body.MouthUv;
+                return transform.TransformPoint(new Vector3((m.x - 0.5f) * body.Length, (m.y - 0.5f) * body.Height, 0f));
+            }
+        }
+
+        /// <summary>
+        /// 놀라서 파닥이며 away 쪽으로 튀어 나간다. strong=false 면 옆에서 덩달아 놀란 정도 (파닥임 없이 살짝 피함).
+        /// </summary>
+        public void Startle(Vector3 away, bool strong = true)
+        {
+            away.z *= 0.4f;
+            if (away.sqrMagnitude < 1e-4f) away = new Vector3(Random.value < 0.5f ? -1f : 1f, 0.3f, 0f);
+            startleDir = away.normalized;
+            startleT = strong ? 0.9f : 0.5f;
+            if (strong) body.Flutter(0.9f);
+            ReleaseFood();
+            if (archetype != Archetype.Flatfish)
+                velocity += startleDir * (strong ? 2.2f : 1.2f) * cruiseSpeed * L * 2f;
+            else if (strong)
+            {
+                flatfishGliding = true; // 바닥에서 튀어 올라 옆으로 미끄러진다
+                target = tank.FloorPoint(transform.position.x + Mathf.Sign(startleDir.x) * Random.Range(1.5f, 2.5f) * L, transform.position.z, L);
+            }
+        }
+
+        void ReleaseFood()
+        {
+            if (food != null) FishFood.Instance?.Release(food, this);
+            food = null;
+            body.mouthTarget = 0f;
+        }
+
+        /// <summary>
+        /// 먹이 쫓기. 먹이가 있으면 다가갈 방향(desired)을 주고 true. 입이 닿으면 먹는다.
+        /// </summary>
+        bool UpdateFeeding(out Vector3 desired)
+        {
+            desired = Vector3.zero;
+            var ff = FishFood.Instance;
+            if (ff == null || ff.Count == 0 || Time.time < fullUntil) { if (food != null) ReleaseFood(); return false; }
+            if (food != null && (!food.alive || foodChaseT > 9f)) { ReleaseFood(); nextFoodLook = Time.time + 0.5f; } // 못 먹고 오래 쫓으면 다른 것
+            bool flat = archetype == Archetype.Flatfish;
+            if (food == null && Time.time >= nextFoodLook)
+            {
+                nextFoodLook = Time.time + Random.Range(0.25f, 0.7f);
+                food = ff.Claim(this, Mouth, flat ? 4.5f : 14f, flat);
+                foodChaseT = 0f;
+            }
+            if (food == null) { body.mouthTarget = 0f; return false; }
+            foodChaseT += Time.deltaTime;
+
+            Vector3 to = food.pos - Mouth;
+            float d = to.magnitude;
+            // 가까워지면 입을 미리 벌린다
+            body.mouthTarget = d < 1.3f * L ? Mathf.Lerp(0.75f, 0.2f, d / (1.3f * L)) : 0f;
+            if (d < Mathf.Max(0.22f * L, 0.3f))
+            {
+                var at = food.pos;
+                ff.Eat(food);
+                food = null;
+                body.Chomp(2);
+                body.mouthTarget = 0f;
+                AteFood?.Invoke(this, at);
+                if (++bites >= Random.Range(3, 6)) { bites = 0; fullUntil = Time.time + Random.Range(12f, 25f); } // 배부름
+                nextFoodLook = Time.time + Random.Range(0.3f, 0.9f);
+                return false;
+            }
+            float speed = cruiseSpeed * L * 2.4f * Mathf.Clamp(d / L, 0.3f, 1f);
+            desired = to / Mathf.Max(d, 1e-4f) * speed;
+            return true;
+        }
+
         static readonly List<FishBrain> All = new();
         static readonly Dictionary<string, Vector3> SchoolTargets = new();
 
@@ -81,7 +170,7 @@ namespace SonMat.Tank
         }
 
         void OnEnable() => All.Add(this);
-        void OnDisable() => All.Remove(this);
+        void OnDisable() { All.Remove(this); ReleaseFood(); }
 
         void Update()
         {
@@ -94,15 +183,24 @@ namespace SonMat.Tank
                 return;
             }
 
-            Vector3 desired = !string.IsNullOrEmpty(schoolId) ? SchoolSteer() : SoloSteer(dt);
+            Vector3 desired;
+            bool feeding = false;
+            if (startleT > 0f)
+            {
+                startleT -= dt;
+                desired = startleDir * cruiseSpeed * L * 3f;
+            }
+            else if (UpdateFeeding(out var toFood)) { desired = toFood; feeding = true; }
+            else desired = !string.IsNullOrEmpty(schoolId) ? SchoolSteer() : SoloSteer(dt);
             desired += tank.BoundsAvoidance(transform.position, L) * cruiseSpeed * L * 2f;
-            desired += Separation() * cruiseSpeed * L * 1.5f;
+            if (!feeding) desired += Separation() * cruiseSpeed * L * 1.5f;
 
-            // 측면 뷰 유지: 깊이(z) 방향 속도는 좌우 속도에 비례해서만 허용
-            float maxZ = Mathf.Abs(desired.x) * Mathf.Tan(maxYawDeg * Mathf.Deg2Rad) + 0.05f * L;
+            // 측면 뷰 유지: 깊이(z) 방향 속도는 좌우 속도에 비례해서만 허용 (먹이를 쫓을 땐 더 자유롭게)
+            float maxZ = Mathf.Abs(desired.x) * Mathf.Tan((feeding ? 65f : maxYawDeg) * Mathf.Deg2Rad) + (feeding ? 0.4f : 0.05f) * L;
             desired.z = Mathf.Clamp(desired.z, -maxZ, maxZ);
 
-            velocity = Vector3.MoveTowards(velocity, desired, acceleration * L * dt);
+            float acc = acceleration * (feeding ? 2.5f : startleT > 0f ? 6f : 1f);
+            velocity = Vector3.MoveTowards(velocity, desired, acc * L * dt);
             transform.position += velocity * dt;
             transform.position = tank.ClampInside(transform.position, L * 0.3f);
             CheckStuck(dt);
@@ -241,6 +339,23 @@ namespace SonMat.Tank
 
         void UpdateFlatfish(float dt)
         {
+            // 바닥 가까이 떨어진 먹이를 먹으러 미끄러진다
+            if (startleT <= 0f && UpdateFeeding(out _) && food != null)
+            {
+                flatfishGliding = true;
+                float side = Mathf.Sign(food.pos.x - transform.position.x + 0.001f);
+                target = tank.FloorPoint(food.pos.x - side * body.Length * 0.4f, food.pos.z, L);
+            }
+            if (startleT > 0f)
+            {
+                // 파닥이며 살짝 떠올랐다 내려앉기
+                startleT -= dt;
+                float h = Mathf.Sin(Mathf.Clamp01(1f - startleT / 0.9f) * Mathf.PI) * 0.35f * L;
+                transform.position += Vector3.up * (h - hop);
+                hop = h;
+            }
+            else if (hop != 0f) { transform.position -= Vector3.up * hop; hop = 0f; }
+
             if (!flatfishGliding)
             {
                 // 바닥에서 쉬는 중: 지느러미 가장자리만 천천히 물결
@@ -259,9 +374,9 @@ namespace SonMat.Tank
                 Vector3 to = target - transform.position;
                 to.y = 0f;
                 float dist = to.magnitude;
-                float speed = cruiseSpeed * L * Mathf.Clamp01(dist / L + 0.2f);
+                float speed = cruiseSpeed * L * Mathf.Clamp01(dist / L + 0.2f) * (food != null || startleT > 0f ? 1.8f : 1f);
                 transform.position += to.normalized * Mathf.Min(speed * dt, dist);
-                body.frequency = 2.4f;
+                body.frequency = food != null ? 3f : 2.4f;
                 body.amplitudeScale = 1f;
                 if (Mathf.Abs(to.x) > 0.05f * L) facing = Mathf.Sign(to.x);
                 if (dist < 0.05f * L)

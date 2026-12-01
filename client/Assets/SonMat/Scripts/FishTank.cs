@@ -79,6 +79,14 @@ namespace SonMat.Tank
             fishRoot = new GameObject("Fish").transform;
             fishRoot.SetParent(transform, false);
             SpawnFish();
+
+            // 사료·소리
+            Food = gameObject.AddComponent<FishFood>();
+            Food.Init(this, LoadShader("SonMat/Pellet"));
+            Audio = gameObject.AddComponent<TankAudio>();
+            if (FindAnyObjectByType<AudioListener>() == null) cam.gameObject.AddComponent<AudioListener>();
+            Food.Plopped += p => Audio.PlayPlop(TankAudio.PanAt(WorldToScreen(p).x));
+            FishBrain.AteFood += (f, p) => { if (f != null && f.transform.IsChildOf(transform)) Audio.PlayEat(TankAudio.PanAt(WorldToScreen(p).x)); };
             IsReady = true;
         }
 
@@ -496,6 +504,38 @@ namespace SonMat.Tank
             info.dateText = dateText;
             info.catchId = id;
             return info;
+        }
+
+        public FishFood Food { get; private set; }
+        public TankAudio Audio { get; private set; }
+
+        /// <summary>누른 물고기가 파닥이며 누른 곳 반대쪽으로 달아난다. 바로 옆 물고기도 덩달아 살짝 피한다.</summary>
+        public void StartleFish(FishInfo fish, Vector2 screenPos)
+        {
+            if (fish == null) return;
+            var brain = fish.GetComponent<FishBrain>();
+            if (brain == null) return;
+            Vector3 fs = WorldToScreen(fish.transform.position);
+            float dx = fs.x - screenPos.x, dy = fs.y - screenPos.y;
+            var away = new Vector3(Mathf.Abs(dx) < 4f ? (Random.value < 0.5f ? -1f : 1f) : Mathf.Sign(dx), Mathf.Clamp(dy / 200f, -0.4f, 0.6f) + 0.15f, Random.Range(-0.4f, 0.4f));
+            brain.Startle(away);
+            Audio?.PlayFlutter(TankAudio.PanAt(fs.x));
+            float L = fish.GetComponent<FishBody>()?.Length ?? 2f;
+            foreach (var other in fishes)
+            {
+                if (other == null || other == fish) continue;
+                Vector3 d = other.transform.position - fish.transform.position;
+                if (d.magnitude < L * 1.4f) other.GetComponent<FishBrain>()?.Startle(d, false);
+            }
+        }
+
+        /// <summary>사료 한 줌을 지금 보이는 곳 위쪽에서 뿌린다.</summary>
+        public void DropFood(int count = 12)
+        {
+            if (Food == null) return;
+            float x = IsPortrait ? PanX + Random.Range(-PortraitViewHalfW, PortraitViewHalfW) * 0.55f
+                                 : Random.Range(-size.x * 0.33f, size.x * 0.33f);
+            Food.Drop(x, count);
         }
 
         /// <summary>화면 좌표에 있는 물고기 (가장 앞쪽). 없으면 null.</summary>

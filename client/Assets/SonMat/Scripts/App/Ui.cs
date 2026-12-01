@@ -227,7 +227,7 @@ namespace SonMat.App
     /// <summary>시안 SVG 아이콘을 Painter2D 로 그린다 (24×24 좌표계).</summary>
     public class Icon : VisualElement
     {
-        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame, Shop, Trash, Flip, Coral, Chevron, Pin, Wave }
+        public enum Kind { Fish, List, Camera, Close, Back, Album, Check, Warn, Minus, Plus, Gear, Hand, Frame, Shop, Trash, Flip, Coral, Chevron, Pin, Wave, Food, Sound, SoundOff }
 
         readonly Kind kind;
         Color color;
@@ -390,6 +390,21 @@ namespace SonMat.App
                         p.BezierCurveTo(V(18.5f, y - 3f), V(20.5f, y - 3f), V(22, y - 0.5f));
                         p.Stroke();
                     }
+                    break;
+                case Kind.Food: // 기울인 사료통에서 알갱이가 떨어진다
+                    Poly(11, 2.5f, 20.5f, 7.5f, 16.5f, 15f, 7, 10);
+                    Line(9, 6.2f, 18.5f, 11.2f);
+                    Circle(5, 14.5f, 1.4f, true); Circle(8.5f, 18, 1.4f, true); Circle(4, 20.5f, 1.4f, true);
+                    break;
+                case Kind.Sound:
+                case Kind.SoundOff:
+                    Poly(3, 9, 7, 9, 12, 4.5f, 12, 19.5f, 7, 15, 3, 15);
+                    if (kind == Kind.Sound)
+                    {
+                        p.BeginPath(); p.Arc(V(12, 12), 4.5f * s, Angle.Degrees(-40), Angle.Degrees(40)); p.Stroke();
+                        p.BeginPath(); p.Arc(V(12, 12), 8.5f * s, Angle.Degrees(-45), Angle.Degrees(45)); p.Stroke();
+                    }
+                    else { Line(16, 9, 22, 15); Line(22, 9, 16, 15); }
                     break;
                 case Kind.Coral: // 가지산호
                     Line(12, 21, 12, 9); Line(12, 15, 7, 10, 7, 5); Line(12, 13, 17, 8, 17, 4);
